@@ -1,13 +1,13 @@
-# syntax=docker/dockerfile:1
 
 # ---------- 构建阶段 ----------
-FROM golang:1.24-bookworm AS builder
+FROM golang:1.26-bookworm AS builder
 
 WORKDIR /src
 
 ENV CGO_ENABLED=0 \
     GOOS=linux \
-    GOFLAGS=-mod=mod
+    GOFLAGS=-mod=mod \
+    GOPROXY=https://goproxy.cn
 
 # 先复制依赖清单，利用镜像层缓存。
 COPY go.mod go.sum ./
@@ -23,13 +23,18 @@ RUN --mount=type=cache,target=/go/pkg/mod \
     go build -trimpath -ldflags="-s -w" -o /out/ledger ./cmd/api
 
 # ---------- 运行阶段 ----------
-FROM debian:12-slim
+FROM debian:12.12-slim
+
+ARG APK_MIRROR_ARG
 
 ENV TZ=Asia/Shanghai \
     HTTP_ADDR=:8080 \
     UPLOAD_DIR=/data/uploads
 
-RUN apt-get update \
+RUN if [ -n "$APK_MIRROR_ARG" ]; then \
+            sed -i "s@deb.debian.org@${APK_MIRROR_ARG}@g" /etc/apt/sources.list.d/debian.sources; \
+        fi && \
+    apt-get update \
     && apt-get install -y --no-install-recommends ca-certificates curl tzdata \
     && rm -rf /var/lib/apt/lists/* \
     && groupadd --system --gid 10001 ledger \

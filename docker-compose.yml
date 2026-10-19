@@ -27,6 +27,8 @@ services:
     build:
       context: .
       dockerfile: deploy/docker/api.Dockerfile
+      args:
+        - APK_MIRROR_ARG:${APK_MIRROR_ARG:-mirrors.tencent.com}
     image: ledger-api:latest
     restart: unless-stopped
     environment:
@@ -57,7 +59,9 @@ services:
       - uploads:/data/uploads
     depends_on:
       db:
+        # db 通过健康检查（含 initdb 脚本）后再启动 api；db 被重建时一并重启 api。
         condition: service_healthy
+        restart: true
 
   web:
     build:
@@ -70,6 +74,7 @@ services:
     depends_on:
       api:
         condition: service_healthy
+        restart: true
 
 volumes:
   db_data:
