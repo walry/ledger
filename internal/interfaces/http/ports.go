@@ -17,6 +17,7 @@ import (
 	modelconfigdomain "github.com/walry/ledger/internal/domain/modelconfig"
 	reportdomain "github.com/walry/ledger/internal/domain/report"
 	tooldomain "github.com/walry/ledger/internal/domain/tool"
+	userdomain "github.com/walry/ledger/internal/domain/user"
 )
 
 // FileStore 是接口层需要的最小文件存储能力（由基础设施层实现）。
@@ -56,6 +57,7 @@ func isNotFound(err error) bool {
 		analysisdomain.ErrNotFound,
 		tooldomain.ErrNotFound,
 		modelconfigdomain.ErrNotFound,
+		userdomain.ErrNotFound,
 	} {
 		if errors.Is(err, sentinel) {
 			return true

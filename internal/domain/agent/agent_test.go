@@ -4,6 +4,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/walry/ledger/internal/domain/ddd"
 	modelconfigdomain "github.com/walry/ledger/internal/domain/modelconfig"
 	tooldomain "github.com/walry/ledger/internal/domain/tool"
 	"github.com/walry/ledger/pkg/clock"
@@ -24,7 +25,7 @@ func newDraft(t *testing.T, now time.Time) *Agent {
 		t.Fatalf("ref: %v", err)
 	}
 	ctx, _ := NewAgentContext(nil, 5, 4)
-	a, err := NewAgent(NewAgentId("agent-1"), "助手", "desc", prompt, ref, ctx, now)
+	a, err := NewAgent(NewAgentId("agent-1"), ddd.OwnerID("user-1"), "助手", "desc", prompt, ref, ctx, now)
 	if err != nil {
 		t.Fatalf("new agent: %v", err)
 	}

@@ -25,8 +25,13 @@ func NewCreateKnowledgeBaseUseCase(repo knowledgedomain.KnowledgeBaseRepository,
 
 // Execute 执行创建。
 func (uc *CreateKnowledgeBaseUseCase) Execute(ctx context.Context, cmd CreateKnowledgeBaseCommand) (CreateKnowledgeBaseResult, error) {
+	owner, err := ddd.RequireOwner(ctx)
+	if err != nil {
+		return CreateKnowledgeBaseResult{}, err
+	}
 	kb, err := knowledgedomain.NewKnowledgeBase(
 		knowledgedomain.KnowledgeBaseId(uc.ids.New()),
+		owner,
 		cmd.Name,
 		cmd.Description,
 		cmd.EmbeddingModel,

@@ -28,6 +28,7 @@ const (
 // AnalysisTask 是"数字员工"分析任务聚合根（运行态）。
 type AnalysisTask struct {
 	id             AnalysisTaskId
+	ownerID        ddd.OwnerID
 	title          string
 	question       string
 	agentID        agent.AgentId
@@ -44,9 +45,12 @@ type AnalysisTask struct {
 }
 
 // NewAnalysisTask 创建分析任务。
-func NewAnalysisTask(id AnalysisTaskId, title, question string, agentID agent.AgentId, agentVersion int, reportIDs []report.ReportId, now time.Time) (*AnalysisTask, error) {
+func NewAnalysisTask(id AnalysisTaskId, ownerID ddd.OwnerID, title, question string, agentID agent.AgentId, agentVersion int, reportIDs []report.ReportId, now time.Time) (*AnalysisTask, error) {
 	if id.IsZero() {
 		return nil, errors.New("analysis: id is required")
+	}
+	if ownerID.IsZero() {
+		return nil, errors.New("analysis: owner is required")
 	}
 	if agentID.IsZero() {
 		return nil, errors.New("analysis: agent id is required")
@@ -59,6 +63,7 @@ func NewAnalysisTask(id AnalysisTaskId, title, question string, agentID agent.Ag
 	}
 	t := &AnalysisTask{
 		id:           id,
+		ownerID:      ownerID,
 		title:        title,
 		question:     question,
 		agentID:      agentID,
@@ -73,7 +78,7 @@ func NewAnalysisTask(id AnalysisTaskId, title, question string, agentID agent.Ag
 
 // RehydrateAnalysisTask 从持久化状态重建任务。
 func RehydrateAnalysisTask(
-	id AnalysisTaskId, title, question string, agentID agent.AgentId, agentVersion int,
+	id AnalysisTaskId, ownerID ddd.OwnerID, title, question string, agentID agent.AgentId, agentVersion int,
 	reportIDs []report.ReportId, status TaskStatus, result, failure string,
 	conversationID conversation.ConversationId, createdAt time.Time, startedAt, finishedAt *time.Time,
 ) *AnalysisTask {
@@ -81,7 +86,7 @@ func RehydrateAnalysisTask(
 		reportIDs = []report.ReportId{}
 	}
 	return &AnalysisTask{
-		id: id, title: title, question: question, agentID: agentID, agentVersion: agentVersion,
+		id: id, ownerID: ownerID, title: title, question: question, agentID: agentID, agentVersion: agentVersion,
 		reportIDs: reportIDs, status: status, result: result, failure: failure,
 		conversationID: conversationID, createdAt: createdAt, startedAt: startedAt, finishedAt: finishedAt,
 	}
@@ -89,6 +94,9 @@ func RehydrateAnalysisTask(
 
 // ID 返回聚合标识。
 func (t *AnalysisTask) ID() AnalysisTaskId { return t.id }
+
+// OwnerID 返回归属用户。
+func (t *AnalysisTask) OwnerID() ddd.OwnerID { return t.ownerID }
 
 // Title 返回标题。
 func (t *AnalysisTask) Title() string { return t.title }

@@ -47,6 +47,53 @@ export interface ReportSection {
   Content: string
 }
 
+export interface StatementItem {
+  Label: string
+  Section: string
+  Level: number
+  SortOrder: number
+  CurrentText: string
+  PriorText: string
+  Current: number | null
+  Prior: number | null
+  IsTotal: boolean
+}
+
+export interface ReportStatement {
+  StatementID: string
+  Kind: string
+  Scope: string
+  Title: string
+  Period: string
+  Currency: string
+  Unit: string
+  Columns: string[]
+  Method: string
+  Items: StatementItem[]
+}
+
+export interface ReportNote {
+  NoteID: string
+  NoteNo: string
+  NoteType: string
+  Title: string
+  Content: string
+  SortOrder: number
+  Method: string
+}
+
+export interface ReportJob {
+  JobID: string
+  Kind: string
+  Status: string
+  Attempts: number
+  MaxAttempts: number
+  LastError: string
+  RunAfter: string
+  StartedAt: string | null
+  FinishedAt: string | null
+}
+
 export interface ReportDetail {
   ReportID: string
   Name: string
@@ -57,17 +104,21 @@ export interface ReportDetail {
   FailureReason: string
   SectionCount: number
   Sections: ReportSection[]
+  Statements: ReportStatement[]
+  Notes: ReportNote[]
+  Jobs: ReportJob[]
 }
 
 /** 上传响应（camelCase） */
 export interface UploadReportResult {
   reportId: string
+  jobId: string
 }
 
 /** 解析响应（camelCase） */
 export interface ParseReportResult {
-  reportId: string
-  sectionCount: number
+  jobId: string
+  status: string
 }
 
 // ---------------------------------------------------------------------------
@@ -415,6 +466,8 @@ export interface ToolSummary {
   Enabled: boolean
   SourceKind: string
   Version: number
+  /** 系统内置工具：所有用户可见但不可启停 */
+  System: boolean
 }
 
 export interface ListToolsResult {
@@ -460,6 +513,35 @@ export interface EnableToolResult {
 }
 
 // ---------------------------------------------------------------------------
+// 用户 user
+// ---------------------------------------------------------------------------
+
+export interface AuthUser {
+  UserID: string
+  Username: string
+  DisplayName: string
+  CreatedAt: string
+}
+
+/** 注册 / 登录响应（camelCase + 嵌套用户 DTO） */
+export interface AuthResult {
+  token: string
+  expiresAt: string
+  user: AuthUser
+}
+
+export interface RegisterPayload {
+  username: string
+  password: string
+  displayName?: string
+}
+
+export interface LoginPayload {
+  username: string
+  password: string
+}
+
+// ---------------------------------------------------------------------------
 // 模型配置 modelconfig
 // ---------------------------------------------------------------------------
 
@@ -480,6 +562,8 @@ export interface ModelConfig {
   Model: string
   Parameters: ModelParameters
   Enabled: boolean
+  /** 系统默认配置：所有用户可见但不可修改 */
+  System: boolean
   CreatedAt: string
   UpdatedAt: string
 }

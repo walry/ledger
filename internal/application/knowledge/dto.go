@@ -21,6 +21,16 @@ type CreateKnowledgeBaseResult struct {
 	KnowledgeBaseID string
 }
 
+// SectionInput 是准备写入知识库的一个章节。
+type SectionInput struct {
+	ID       string
+	Title    string
+	Type     string
+	Order    int
+	Text     string
+	Metadata map[string]string
+}
+
 // AddDocumentCommand 是新增文档的输入。
 type AddDocumentCommand struct {
 	KnowledgeBaseID string
@@ -28,6 +38,7 @@ type AddDocumentCommand struct {
 	SourceKind      knowledgedomain.SourceKind
 	SourceRefID     string
 	Text            string
+	Sections        []SectionInput
 }
 
 // AddDocumentResult 是新增文档的输出。
@@ -40,6 +51,7 @@ type AddDocumentResult struct {
 type ReindexDocumentCommand struct {
 	DocumentID string
 	Text       string
+	Sections   []SectionInput
 }
 
 // ReindexDocumentResult 是重建索引的输出。

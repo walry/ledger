@@ -54,8 +54,15 @@ func (p *RAGPipeline) BuildContext(chunks []knowledgesvc.RetrievedChunk) string 
 	}
 	var b strings.Builder
 	for i, c := range chunks {
-		fmt.Fprintf(&b, "[%d] 来源=%s/%s 相关度=%.3f\n%s\n\n",
-			i+1, c.KnowledgeBaseID.String(), c.DocumentID.String(), c.Score, strings.TrimSpace(c.Content))
+		source := fmt.Sprintf("%s/%s", c.KnowledgeBaseID.String(), c.DocumentID.String())
+		if name := c.Metadata["report_name"]; name != "" {
+			source += " 报告=" + name
+		}
+		if title := c.Metadata["section_title"]; title != "" {
+			source += " 章节=" + title
+		}
+		fmt.Fprintf(&b, "[%d] 来源=%s 相关度=%.3f\n%s\n\n",
+			i+1, source, c.Score, strings.TrimSpace(c.Content))
 	}
 	return strings.TrimSpace(b.String())
 }

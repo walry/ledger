@@ -8,6 +8,7 @@ import (
 	"gorm.io/gorm/clause"
 
 	domain "github.com/walry/ledger/internal/domain/agent"
+	"github.com/walry/ledger/internal/domain/ddd"
 )
 
 // Repository is the GORM-backed implementation of agent.Repository.
@@ -25,6 +26,13 @@ func (r *Repository) Save(ctx context.Context, a *domain.Agent) error {
 	if a == nil {
 		return errors.New("agent: nil aggregate")
 	}
+	owner, err := ddd.RequireOwner(ctx)
+	if err != nil {
+		return err
+	}
+	if a.OwnerID() != owner {
+		return errors.New("agent: owner mismatch")
+	}
 	return r.db.WithContext(ctx).
 		Clauses(clause.OnConflict{UpdateAll: true}).
 		Create(agentToRow(a)).Error
@@ -32,8 +40,14 @@ func (r *Repository) Save(ctx context.Context, a *domain.Agent) error {
 
 // FindByID loads an agent, returning domain.ErrNotFound when absent.
 func (r *Repository) FindByID(ctx context.Context, id domain.AgentId) (*domain.Agent, error) {
+	owner, err := ddd.RequireOwner(ctx)
+	if err != nil {
+		return nil, err
+	}
 	var row AgentRow
-	err := r.db.WithContext(ctx).Where("id = ?", id.String()).First(&row).Error
+	err = r.db.WithContext(ctx).
+		Where("id = ? AND user_id = ?", id.String(), owner.String()).
+		First(&row).Error
 	if errors.Is(err, gorm.ErrRecordNotFound) {
 		return nil, domain.ErrNotFound
 	}
@@ -49,10 +63,14 @@ func (r *Repository) FindByID(ctx context.Context, id domain.AgentId) (*domain.A
 // increasing). Returns domain.ErrNotFound when the id or any published version
 // is missing.
 func (r *Repository) FindPublished(ctx context.Context, id domain.AgentId) (*domain.Agent, error) {
+	owner, err := ddd.RequireOwner(ctx)
+	if err != nil {
+		return nil, err
+	}
 	var seed AgentRow
-	err := r.db.WithContext(ctx).
+	err = r.db.WithContext(ctx).
 		Select("name").
-		Where("id = ?", id.String()).
+		Where("id = ? AND user_id = ?", id.String(), owner.String()).
 		First(&seed).Error
 	if errors.Is(err, gorm.ErrRecordNotFound) {
 		return nil, domain.ErrNotFound
@@ -63,7 +81,7 @@ func (r *Repository) FindPublished(ctx context.Context, id domain.AgentId) (*dom
 
 	var row AgentRow
 	err = r.db.WithContext(ctx).
-		Where("name = ? AND status = ?", seed.Name, string(domain.StatusPublished)).
+		Where("name = ? AND status = ? AND user_id = ?", seed.Name, string(domain.StatusPublished), owner.String()).
 		Order("version desc, updated_at desc").
 		First(&row).Error
 	if errors.Is(err, gorm.ErrRecordNotFound) {
@@ -77,7 +95,11 @@ func (r *Repository) FindPublished(ctx context.Context, id domain.AgentId) (*dom
 
 // List returns agents plus the total count.
 func (r *Repository) List(ctx context.Context, offset, limit int) ([]*domain.Agent, int64, error) {
-	scope := r.db.WithContext(ctx).Model(&AgentRow{})
+	owner, err := ddd.RequireOwner(ctx)
+	if err != nil {
+		return nil, 0, err
+	}
+	scope := r.db.WithContext(ctx).Model(&AgentRow{}).Where("user_id = ?", owner.String())
 
 	var total int64
 	if err := scope.Session(&gorm.Session{}).Count(&total).Error; err != nil {
@@ -105,5 +127,11 @@ func (r *Repository) List(ctx context.Context, offset, limit int) ([]*domain.Age
 
 // Delete removes an agent by id.
 func (r *Repository) Delete(ctx context.Context, id domain.AgentId) error {
-	return r.db.WithContext(ctx).Where("id = ?", id.String()).Delete(&AgentRow{}).Error
+	owner, err := ddd.RequireOwner(ctx)
+	if err != nil {
+		return err
+	}
+	return r.db.WithContext(ctx).
+		Where("id = ? AND user_id = ?", id.String(), owner.String()).
+		Delete(&AgentRow{}).Error
 }

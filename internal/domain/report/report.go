@@ -41,6 +41,7 @@ type ParsedDocument struct {
 //   - 只有 parsed 状态可归档
 type Report struct {
 	id            ReportId
+	ownerID       ddd.OwnerID
 	name          string
 	source        Source
 	status        Status
@@ -54,9 +55,12 @@ type Report struct {
 }
 
 // NewReport 创建报告并记录 ReportUploaded 事件。
-func NewReport(id ReportId, name string, source Source, now time.Time) (*Report, error) {
+func NewReport(id ReportId, ownerID ddd.OwnerID, name string, source Source, now time.Time) (*Report, error) {
 	if id.IsZero() {
 		return nil, errors.New("report: id is required")
+	}
+	if ownerID.IsZero() {
+		return nil, errors.New("report: owner is required")
 	}
 	name = strings.TrimSpace(name)
 	if name == "" {
@@ -64,19 +68,20 @@ func NewReport(id ReportId, name string, source Source, now time.Time) (*Report,
 	}
 	r := &Report{
 		id:         id,
+		ownerID:    ownerID,
 		name:       name,
 		source:     source,
 		status:     StatusUploaded,
 		sections:   make([]*Section, 0),
 		uploadedAt: now,
 	}
-	r.record(NewReportUploaded(id, name, source, now))
+	r.record(NewReportUploaded(id, ownerID, name, source, now))
 	return r, nil
 }
 
 // Rehydrate 从持久化状态重建聚合，不产生新事件。
 func Rehydrate(
-	id ReportId, name string, source Source, status Status,
+	id ReportId, ownerID ddd.OwnerID, name string, source Source, status Status,
 	sections []*Section, rawText, failureReason string,
 	uploadedAt time.Time, parsedAt, archivedAt *time.Time,
 ) (*Report, error) {
@@ -91,6 +96,7 @@ func Rehydrate(
 	}
 	return &Report{
 		id:            id,
+		ownerID:       ownerID,
 		name:          name,
 		source:        source,
 		status:        status,
@@ -105,6 +111,9 @@ func Rehydrate(
 
 // ID 返回聚合标识。
 func (r *Report) ID() ReportId { return r.id }
+
+// OwnerID 返回归属用户。
+func (r *Report) OwnerID() ddd.OwnerID { return r.ownerID }
 
 // Name 返回报告名称。
 func (r *Report) Name() string { return r.name }

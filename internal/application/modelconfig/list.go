@@ -40,6 +40,7 @@ func toModelConfigDTO(mc *modelconfigdomain.ModelConfig) ModelConfigDTO {
 		Model:      mc.Model(),
 		Parameters: mc.Parameters(),
 		Enabled:    mc.Enabled(),
+		System:     mc.OwnerID().IsZero(),
 		CreatedAt:  mc.CreatedAt(),
 		UpdatedAt:  mc.UpdatedAt(),
 	}

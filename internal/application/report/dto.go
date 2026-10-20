@@ -2,6 +2,7 @@ package report
 
 import (
 	"context"
+	"time"
 
 	"github.com/walry/ledger/internal/domain/ddd"
 )
@@ -18,6 +19,7 @@ type UploadReportCommand struct {
 // UploadReportResult 是上传报告的输出。
 type UploadReportResult struct {
 	ReportID string
+	JobID    string
 }
 
 // ParseReportCommand 是解析报告的输入。
@@ -50,6 +52,9 @@ type GetReportResult struct {
 	FailureReason string
 	SectionCount  int
 	Sections      []SectionDTO
+	Statements    []StatementDTO
+	Notes         []NoteDTO
+	Jobs          []ReportJobDTO
 }
 
 // SectionDTO 是章节摘要 DTO。
@@ -60,6 +65,57 @@ type SectionDTO struct {
 	Level   int
 	Order   int
 	Content string
+}
+
+// StatementDTO 是财务报表 DTO。
+type StatementDTO struct {
+	StatementID string
+	Kind        string
+	Scope       string
+	Title       string
+	Period      string
+	Currency    string
+	Unit        string
+	Columns     []string
+	Method      string
+	Items       []StatementItemDTO
+}
+
+// StatementItemDTO 是财务报表行项目 DTO。
+type StatementItemDTO struct {
+	Label       string
+	Section     string
+	Level       int
+	SortOrder   int
+	CurrentText string
+	PriorText   string
+	Current     *float64
+	Prior       *float64
+	IsTotal     bool
+}
+
+// NoteDTO 是附注 DTO。
+type NoteDTO struct {
+	NoteID    string
+	NoteNo    string
+	NoteType  string
+	Title     string
+	Content   string
+	SortOrder int
+	Method    string
+}
+
+// ReportJobDTO 是报告处理任务 DTO。
+type ReportJobDTO struct {
+	JobID       string
+	Kind        string
+	Status      string
+	Attempts    int
+	MaxAttempts int
+	LastError   string
+	RunAfter    time.Time
+	StartedAt   *time.Time
+	FinishedAt  *time.Time
 }
 
 // ListReportsCommand 是分页查询报告的输入。

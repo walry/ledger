@@ -6,12 +6,14 @@ import (
 	"encoding/json"
 	"time"
 
+	"github.com/walry/ledger/internal/domain/ddd"
 	domain "github.com/walry/ledger/internal/domain/report"
 )
 
 // ReportRow is the persistence model for the FinancialReport aggregate root.
 type ReportRow struct {
 	ID                string     `gorm:"column:id;primaryKey;type:text"`
+	UserID            string     `gorm:"column:user_id;type:text;not null;default:'';index"`
 	Name              string     `gorm:"column:name;type:text;not null"`
 	SourceFilename    string     `gorm:"column:source_filename;type:text"`
 	SourceContentType string     `gorm:"column:source_content_type;type:text"`
@@ -87,6 +89,7 @@ func reportToRow(r *domain.Report) *ReportRow {
 	src := r.Source()
 	return &ReportRow{
 		ID:                r.ID().String(),
+		UserID:            r.OwnerID().String(),
 		Name:              r.Name(),
 		SourceFilename:    src.Filename,
 		SourceContentType: src.ContentType,
@@ -133,7 +136,7 @@ func reportFromRow(row *ReportRow, sections []*domain.Section) (*domain.Report, 
 		StoragePath: row.SourceStoragePath,
 	}
 	return domain.Rehydrate(
-		domain.ReportId(row.ID), row.Name, src, domain.Status(row.Status),
+		domain.ReportId(row.ID), ddd.OwnerID(row.UserID), row.Name, src, domain.Status(row.Status),
 		sections, row.RawText, row.FailureReason,
 		row.UploadedAt, row.ParsedAt, row.ArchivedAt,
 	)

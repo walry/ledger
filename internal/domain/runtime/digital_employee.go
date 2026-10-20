@@ -18,6 +18,7 @@ type DigitalEmployeeConfig struct {
 	Executor      *AgentExecutor
 	Tasks         analysis.Repository
 	Reports       report.Repository
+	Statements    report.StatementRepository
 	Conversations conversation.Repository
 	Events        ddd.EventBus
 	IDs           idgen.Generator
@@ -54,6 +55,7 @@ func (d *DigitalEmployee) Execute(ctx context.Context, taskID analysis.AnalysisT
 
 	conv, err := conversation.NewConversation(
 		conversation.ConversationId(d.cfg.IDs.New()),
+		task.OwnerID(),
 		task.Title(),
 		task.AgentID(),
 		task.AgentVersion(),
@@ -92,10 +94,13 @@ func (d *DigitalEmployee) composeQuestion(ctx context.Context, task *analysis.An
 		if err != nil {
 			continue
 		}
-		text := r.RawText()
+		text := d.composeStructured(ctx, r)
 		if text == "" {
-			for _, s := range r.Sections() {
-				text += s.Text() + "\n"
+			text = r.RawText()
+			if text == "" {
+				for _, s := range r.Sections() {
+					text += s.Text() + "\n"
+				}
 			}
 		}
 		text = strings.TrimSpace(text)
@@ -108,6 +113,94 @@ func (d *DigitalEmployee) composeQuestion(ctx context.Context, task *analysis.An
 		fmt.Fprintf(&b, "=== 报告《%s》(ID: %s) ===\n%s\n\n", r.Name(), r.ID(), text)
 	}
 	return b.String()
+}
+
+// composeStructured 将结构化三大报表和附注渲染为提示词；没有数据时返回空串。
+func (d *DigitalEmployee) composeStructured(ctx context.Context, r *report.Report) string {
+	if d.cfg.Statements == nil || r == nil {
+		return ""
+	}
+	statements, err := d.cfg.Statements.ListByReport(ctx, r.ID())
+	if err != nil {
+		return ""
+	}
+	notes, err := d.cfg.Statements.ListNotes(ctx, r.ID())
+	if err != nil {
+		return ""
+	}
+	if len(statements) == 0 && len(notes) == 0 {
+		return ""
+	}
+
+	var b strings.Builder
+	for _, kind := range []report.StatementKind{
+		report.StatementBalanceSheet,
+		report.StatementIncome,
+		report.StatementCashFlow,
+	} {
+		for _, stmt := range statements {
+			if stmt == nil || stmt.Kind() != kind {
+				continue
+			}
+			writeStatement(&b, stmt)
+		}
+	}
+	for _, note := range notes {
+		if note == nil || (note.Title() == "" && note.Content() == "") {
+			continue
+		}
+		fmt.Fprintf(&b, "【附注】%s\n%s\n\n", note.Title(), note.Content())
+	}
+	return strings.TrimSpace(b.String())
+}
+
+func writeStatement(b *strings.Builder, stmt *report.Statement) {
+	fmt.Fprintf(b, "【%s】", stmt.Title())
+	if stmt.Unit() != "" {
+		fmt.Fprintf(b, "单位：%s ", stmt.Unit())
+	}
+	if stmt.Period() != "" {
+		fmt.Fprintf(b, "期间：%s", stmt.Period())
+	}
+	b.WriteString("\n")
+	columns := stmt.Columns()
+	if len(columns) == 0 {
+		columns = []string{"本期金额", "上期金额"}
+	}
+	b.WriteString("| 项目 | ")
+	b.WriteString(strings.Join(columns, " | "))
+	b.WriteString(" |\n| --- |")
+	for range columns {
+		b.WriteString(" --- |")
+	}
+	b.WriteString("\n")
+	for _, item := range stmt.Items() {
+		if item == nil || item.Label() == "" {
+			continue
+		}
+		fmt.Fprintf(b, "| %s | %s | %s |\n",
+			item.Label(),
+			firstNonEmptyRuntime(item.CurrentText(), floatText(item.Current())),
+			firstNonEmptyRuntime(item.PriorText(), floatText(item.Prior())),
+		)
+	}
+	b.WriteString("\n")
+}
+
+func firstNonEmptyRuntime(values ...string) string {
+	for _, v := range values {
+		if strings.TrimSpace(v) != "" {
+			return strings.TrimSpace(v)
+		}
+	}
+	return ""
+}
+
+func floatText(v *float64) string {
+	if v == nil {
+		return ""
+	}
+	return fmt.Sprintf("%v", *v)
 }
 
 func (d *DigitalEmployee) persist(ctx context.Context, task *analysis.AnalysisTask) error {

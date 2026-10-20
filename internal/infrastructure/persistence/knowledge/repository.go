@@ -7,6 +7,7 @@ import (
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 
+	"github.com/walry/ledger/internal/domain/ddd"
 	domain "github.com/walry/ledger/internal/domain/knowledge"
 )
 
@@ -39,6 +40,13 @@ func (r *Repository) Save(ctx context.Context, kb *domain.KnowledgeBase) error {
 	if kb == nil {
 		return errors.New("knowledge: nil knowledge base")
 	}
+	owner, err := ddd.RequireOwner(ctx)
+	if err != nil {
+		return err
+	}
+	if kb.OwnerID() != owner {
+		return errors.New("knowledge: owner mismatch")
+	}
 	return r.db.WithContext(ctx).
 		Clauses(clause.OnConflict{UpdateAll: true}).
 		Create(knowledgeBaseToRow(kb)).Error
@@ -46,8 +54,14 @@ func (r *Repository) Save(ctx context.Context, kb *domain.KnowledgeBase) error {
 
 // FindByID loads a knowledge base, returning domain.ErrNotFound when absent.
 func (r *Repository) FindByID(ctx context.Context, id domain.KnowledgeBaseId) (*domain.KnowledgeBase, error) {
+	owner, err := ddd.RequireOwner(ctx)
+	if err != nil {
+		return nil, err
+	}
 	var row KnowledgeBaseRow
-	err := r.db.WithContext(ctx).Where("id = ?", id.String()).First(&row).Error
+	err = r.db.WithContext(ctx).
+		Where("id = ? AND user_id = ?", id.String(), owner.String()).
+		First(&row).Error
 	if errors.Is(err, gorm.ErrRecordNotFound) {
 		return nil, domain.ErrNotFound
 	}
@@ -59,7 +73,11 @@ func (r *Repository) FindByID(ctx context.Context, id domain.KnowledgeBaseId) (*
 
 // List returns knowledge bases plus the total count.
 func (r *Repository) List(ctx context.Context, offset, limit int) ([]*domain.KnowledgeBase, int64, error) {
-	scope := r.db.WithContext(ctx).Model(&KnowledgeBaseRow{})
+	owner, err := ddd.RequireOwner(ctx)
+	if err != nil {
+		return nil, 0, err
+	}
+	scope := r.db.WithContext(ctx).Model(&KnowledgeBaseRow{}).Where("user_id = ?", owner.String())
 
 	var total int64
 	if err := scope.Session(&gorm.Session{}).Count(&total).Error; err != nil {
@@ -87,7 +105,13 @@ func (r *Repository) List(ctx context.Context, offset, limit int) ([]*domain.Kno
 
 // Delete removes a knowledge base by id.
 func (r *Repository) Delete(ctx context.Context, id domain.KnowledgeBaseId) error {
-	return r.db.WithContext(ctx).Where("id = ?", id.String()).Delete(&KnowledgeBaseRow{}).Error
+	owner, err := ddd.RequireOwner(ctx)
+	if err != nil {
+		return err
+	}
+	return r.db.WithContext(ctx).
+		Where("id = ? AND user_id = ?", id.String(), owner.String()).
+		Delete(&KnowledgeBaseRow{}).Error
 }
 
 // DocumentRepository is the adapter implementing domain.DocumentRepository.
@@ -101,6 +125,13 @@ var _ domain.DocumentRepository = (*DocumentRepository)(nil)
 func (r *DocumentRepository) Save(ctx context.Context, d *domain.Document) error {
 	if d == nil {
 		return errors.New("knowledge: nil document")
+	}
+	owner, err := ddd.RequireOwner(ctx)
+	if err != nil {
+		return err
+	}
+	if d.OwnerID() != owner {
+		return errors.New("knowledge: owner mismatch")
 	}
 	return r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		root := documentToRow(d)
@@ -124,8 +155,14 @@ func (r *DocumentRepository) Save(ctx context.Context, d *domain.Document) error
 
 // FindByID loads a document with its chunks.
 func (r *DocumentRepository) FindByID(ctx context.Context, id domain.DocumentId) (*domain.Document, error) {
+	owner, err := ddd.RequireOwner(ctx)
+	if err != nil {
+		return nil, err
+	}
 	var row DocumentRow
-	err := r.db.WithContext(ctx).Where("id = ?", id.String()).First(&row).Error
+	err = r.db.WithContext(ctx).
+		Where("id = ? AND user_id = ?", id.String(), owner.String()).
+		First(&row).Error
 	if errors.Is(err, gorm.ErrRecordNotFound) {
 		return nil, domain.ErrNotFound
 	}
@@ -141,9 +178,14 @@ func (r *DocumentRepository) FindByID(ctx context.Context, id domain.DocumentId)
 
 // FindBySource finds a document by its source reference (event idempotency).
 func (r *DocumentRepository) FindBySource(ctx context.Context, kbID domain.KnowledgeBaseId, kind domain.SourceKind, refID string) (*domain.Document, error) {
+	owner, err := ddd.RequireOwner(ctx)
+	if err != nil {
+		return nil, err
+	}
 	var row DocumentRow
-	err := r.db.WithContext(ctx).
-		Where("kb_id = ? AND source_kind = ? AND source_ref_id = ?", kbID.String(), string(kind), refID).
+	err = r.db.WithContext(ctx).
+		Where("kb_id = ? AND source_kind = ? AND source_ref_id = ? AND user_id = ?",
+			kbID.String(), string(kind), refID, owner.String()).
 		First(&row).Error
 	if errors.Is(err, gorm.ErrRecordNotFound) {
 		return nil, domain.ErrNotFound
@@ -160,9 +202,13 @@ func (r *DocumentRepository) FindBySource(ctx context.Context, kbID domain.Knowl
 
 // ListByKnowledgeBase returns all documents of a knowledge base, with chunks.
 func (r *DocumentRepository) ListByKnowledgeBase(ctx context.Context, kbID domain.KnowledgeBaseId) ([]*domain.Document, error) {
+	owner, err := ddd.RequireOwner(ctx)
+	if err != nil {
+		return nil, err
+	}
 	var rows []DocumentRow
 	if err := r.db.WithContext(ctx).
-		Where("kb_id = ?", kbID.String()).
+		Where("kb_id = ? AND user_id = ?", kbID.String(), owner.String()).
 		Order("created_at asc, id asc").
 		Find(&rows).Error; err != nil {
 		return nil, err
@@ -200,7 +246,13 @@ func (r *DocumentRepository) ListByKnowledgeBase(ctx context.Context, kbID domai
 
 // Delete removes a document and (via cascade) its chunks.
 func (r *DocumentRepository) Delete(ctx context.Context, id domain.DocumentId) error {
-	return r.db.WithContext(ctx).Where("id = ?", id.String()).Delete(&DocumentRow{}).Error
+	owner, err := ddd.RequireOwner(ctx)
+	if err != nil {
+		return err
+	}
+	return r.db.WithContext(ctx).
+		Where("id = ? AND user_id = ?", id.String(), owner.String()).
+		Delete(&DocumentRow{}).Error
 }
 
 func (r *DocumentRepository) loadChunks(ctx context.Context, documentID string) ([]*domain.Chunk, error) {

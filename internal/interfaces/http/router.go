@@ -13,6 +13,7 @@ import (
 	qaapp "github.com/walry/ledger/internal/application/qa"
 	reportapp "github.com/walry/ledger/internal/application/report"
 	toolapp "github.com/walry/ledger/internal/application/tool"
+	userapp "github.com/walry/ledger/internal/application/user"
 	"github.com/walry/ledger/internal/interfaces/http/middleware"
 )
 
@@ -22,7 +23,7 @@ type Deps struct {
 	Files  FileStore
 
 	UploadReport *reportapp.UploadReportUseCase
-	ParseReport  *reportapp.ParseReportUseCase
+	ParseReport  *reportapp.EnqueueJobUseCase
 	GetReport    *reportapp.GetReportUseCase
 	ListReports  *reportapp.ListReportsUseCase
 
@@ -65,6 +66,12 @@ type Deps struct {
 	UpdateModelConfig *modelconfigapp.UpdateModelConfigUseCase
 	ListModelConfigs  *modelconfigapp.ListModelConfigsUseCase
 	GetModelConfig    *modelconfigapp.GetModelConfigUseCase
+
+	RegisterUser *userapp.RegisterUserUseCase
+	LoginUser    *userapp.LoginUserUseCase
+	GetProfile   *userapp.GetProfileUseCase
+
+	TokenVerifier middleware.TokenVerifier
 }
 
 // NewRouter 组装 HTTP 路由。
@@ -88,54 +95,66 @@ func NewRouter(d Deps) *gin.Engine {
 	analysis := NewAnalysisHandler(d.SubmitTask, d.RunTask, d.GetResult, d.ListTasks)
 	tools := NewToolHandler(d.RegisterTool, d.EnableTool, d.ListTools, d.GetTool)
 	models := NewModelConfigHandler(d.CreateModelConfig, d.UpdateModelConfig, d.ListModelConfigs, d.GetModelConfig)
+	auth := NewAuthHandler(d.RegisterUser, d.LoginUser, d.GetProfile)
 
 	api := r.Group("/api")
 	{
-		api.POST("/reports", reports.Upload)
-		api.GET("/reports", reports.List)
-		api.GET("/reports/:id", reports.Get)
-		api.POST("/reports/:id/parse", reports.Parse)
+		// 公开接口：注册与登录。
+		api.POST("/auth/register", auth.Register)
+		api.POST("/auth/login", auth.Login)
+	}
 
-		api.GET("/knowledge-bases", kb.ListKnowledgeBases)
-		api.POST("/knowledge-bases", kb.CreateKnowledgeBase)
-		api.GET("/knowledge-bases/:id", kb.GetKnowledgeBase)
-		api.POST("/knowledge-bases/:id/documents", kb.AddDocument)
-		api.POST("/documents/:id/reindex", kb.Reindex)
-		api.POST("/knowledge/search", kb.Search)
+	// 其余接口均需携带 Bearer 令牌。
+	secured := api.Group("")
+	secured.Use(middleware.AuthMiddleware(d.TokenVerifier))
+	{
+		secured.GET("/auth/me", auth.Me)
 
-		api.GET("/agents", agents.List)
-		api.GET("/agents/:id", agents.Get)
-		api.POST("/agents", agents.CreateDraft)
-		api.POST("/agents/:id/skills", agents.AddSkill)
-		api.POST("/agents/:id/tools", agents.BindTool)
-		api.POST("/agents/:id/publish", agents.Publish)
-		api.POST("/agents/:id/versions", agents.NewVersion)
-		api.POST("/agents/:id/rollback", agents.Rollback)
+		secured.POST("/reports", reports.Upload)
+		secured.GET("/reports", reports.List)
+		secured.GET("/reports/:id", reports.Get)
+		secured.POST("/reports/:id/parse", reports.Parse)
 
-		api.GET("/conversations", convs.List)
-		api.POST("/conversations", convs.Create)
-		api.GET("/conversations/:id", convs.Get)
-		api.POST("/conversations/:id/turns", convs.StartTurn)
-		api.POST("/conversations/:id/compress", convs.Compress)
+		secured.GET("/knowledge-bases", kb.ListKnowledgeBases)
+		secured.POST("/knowledge-bases", kb.CreateKnowledgeBase)
+		secured.GET("/knowledge-bases/:id", kb.GetKnowledgeBase)
+		secured.POST("/knowledge-bases/:id/documents", kb.AddDocument)
+		secured.POST("/documents/:id/reindex", kb.Reindex)
+		secured.POST("/knowledge/search", kb.Search)
 
-		api.POST("/qa/ask", qa.Ask)
-		api.GET("/qa/ask/stream", qa.AskStream)
-		api.POST("/qa/ask/stream", qa.AskStream)
+		secured.GET("/agents", agents.List)
+		secured.GET("/agents/:id", agents.Get)
+		secured.POST("/agents", agents.CreateDraft)
+		secured.POST("/agents/:id/skills", agents.AddSkill)
+		secured.POST("/agents/:id/tools", agents.BindTool)
+		secured.POST("/agents/:id/publish", agents.Publish)
+		secured.POST("/agents/:id/versions", agents.NewVersion)
+		secured.POST("/agents/:id/rollback", agents.Rollback)
 
-		api.GET("/analysis/tasks", analysis.List)
-		api.POST("/analysis/tasks", analysis.Submit)
-		api.POST("/analysis/tasks/:id/run", analysis.Run)
-		api.GET("/analysis/tasks/:id", analysis.Get)
+		secured.GET("/conversations", convs.List)
+		secured.POST("/conversations", convs.Create)
+		secured.GET("/conversations/:id", convs.Get)
+		secured.POST("/conversations/:id/turns", convs.StartTurn)
+		secured.POST("/conversations/:id/compress", convs.Compress)
 
-		api.GET("/tools", tools.List)
-		api.POST("/tools", tools.Register)
-		api.GET("/tools/:id", tools.Get)
-		api.POST("/tools/:id/enable", tools.Enable)
+		secured.POST("/qa/ask", qa.Ask)
+		secured.GET("/qa/ask/stream", qa.AskStream)
+		secured.POST("/qa/ask/stream", qa.AskStream)
 
-		api.GET("/model-configs", models.List)
-		api.POST("/model-configs", models.Create)
-		api.GET("/model-configs/:id", models.Get)
-		api.PUT("/model-configs/:id", models.Update)
+		secured.GET("/analysis/tasks", analysis.List)
+		secured.POST("/analysis/tasks", analysis.Submit)
+		secured.POST("/analysis/tasks/:id/run", analysis.Run)
+		secured.GET("/analysis/tasks/:id", analysis.Get)
+
+		secured.GET("/tools", tools.List)
+		secured.POST("/tools", tools.Register)
+		secured.GET("/tools/:id", tools.Get)
+		secured.POST("/tools/:id/enable", tools.Enable)
+
+		secured.GET("/model-configs", models.List)
+		secured.POST("/model-configs", models.Create)
+		secured.GET("/model-configs/:id", models.Get)
+		secured.PUT("/model-configs/:id", models.Update)
 	}
 
 	return r

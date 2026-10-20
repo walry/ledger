@@ -10,12 +10,14 @@ import (
 	"github.com/walry/ledger/internal/domain/agent"
 	domain "github.com/walry/ledger/internal/domain/analysis"
 	domainconversation "github.com/walry/ledger/internal/domain/conversation"
+	"github.com/walry/ledger/internal/domain/ddd"
 	domainreport "github.com/walry/ledger/internal/domain/report"
 )
 
 // AnalysisTaskRow is the persistence model for the AnalysisTask aggregate.
 type AnalysisTaskRow struct {
 	ID             string     `gorm:"column:id;primaryKey;type:text"`
+	UserID         string     `gorm:"column:user_id;type:text;not null;default:'';index"`
 	Title          string     `gorm:"column:title;type:text"`
 	Question       string     `gorm:"column:question;type:text;not null"`
 	AgentID        string     `gorm:"column:agent_id;type:text;not null;index"`
@@ -61,6 +63,7 @@ func reportIDsFromJSON(b []byte) []domainreport.ReportId {
 func analysisTaskToRow(t *domain.AnalysisTask) *AnalysisTaskRow {
 	return &AnalysisTaskRow{
 		ID:             t.ID().String(),
+		UserID:         t.OwnerID().String(),
 		Title:          t.Title(),
 		Question:       t.Question(),
 		AgentID:        t.AgentID().String(),
@@ -78,7 +81,7 @@ func analysisTaskToRow(t *domain.AnalysisTask) *AnalysisTaskRow {
 
 func analysisTaskFromRow(row *AnalysisTaskRow) *domain.AnalysisTask {
 	return domain.RehydrateAnalysisTask(
-		domain.AnalysisTaskId(row.ID), row.Title, row.Question, agent.AgentId(row.AgentID), row.AgentVersion,
+		domain.AnalysisTaskId(row.ID), ddd.OwnerID(row.UserID), row.Title, row.Question, agent.AgentId(row.AgentID), row.AgentVersion,
 		reportIDsFromJSON(row.ReportIDs), domain.TaskStatus(row.Status), row.Result, row.Failure,
 		domainconversation.ConversationId(row.ConversationID), row.CreatedAt, row.StartedAt, row.FinishedAt,
 	)

@@ -9,6 +9,7 @@ import (
 // ReportUploaded 报告已上传。knowledge 上下文据此创建文档并建立索引。
 type ReportUploaded struct {
 	ReportID    ReportId
+	OwnerID     ddd.OwnerID
 	Name        string
 	ContentType string
 	StoragePath string
@@ -16,9 +17,10 @@ type ReportUploaded struct {
 }
 
 // NewReportUploaded 创建事件。
-func NewReportUploaded(id ReportId, name string, source Source, now time.Time) ReportUploaded {
+func NewReportUploaded(id ReportId, ownerID ddd.OwnerID, name string, source Source, now time.Time) ReportUploaded {
 	return ReportUploaded{
 		ReportID:    id,
+		OwnerID:     ownerID,
 		Name:        name,
 		ContentType: source.ContentType,
 		StoragePath: source.StoragePath,

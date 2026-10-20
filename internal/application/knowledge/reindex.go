@@ -55,10 +55,10 @@ func (uc *ReindexDocumentUseCase) Execute(ctx context.Context, cmd ReindexDocume
 	kbID := doc.KnowledgeBaseID()
 
 	text := strings.TrimSpace(cmd.Text)
-	if text == "" {
+	if text == "" && len(cmd.Sections) == 0 {
 		text = concatChunkText(doc.Chunks())
 	}
-	chunks, err := buildChunks(ctx, uc.chunker, uc.embedder, uc.ids, text)
+	chunks, err := buildChunks(ctx, uc.chunker, uc.embedder, uc.ids, text, cmd.Sections)
 	if err != nil {
 		return ReindexDocumentResult{}, err
 	}

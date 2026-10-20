@@ -101,7 +101,7 @@ function onTableChange(pagination: { current?: number; pageSize?: number }) {
 
 async function parse(id: string) {
   await reportsApi.parse(id)
-  message.success('解析完成')
+  message.success('已提交解析任务，请稍后查看详情')
   await load()
 }
 
@@ -128,7 +128,7 @@ async function submitUpload() {
   uploading.value = true
   try {
     await reportsApi.upload(uploadFile.value, uploadName.value || undefined)
-    message.success('上传成功')
+    message.success('上传成功，已提交解析任务')
     uploadOpen.value = false
     uploadFile.value = null
     uploadName.value = ''

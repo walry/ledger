@@ -28,6 +28,10 @@ func NewCreateConversationUseCase(convs conversationdomain.Repository, agents ag
 
 // Execute 执行创建。
 func (uc *CreateConversationUseCase) Execute(ctx context.Context, cmd CreateConversationCommand) (CreateConversationResult, error) {
+	owner, err := ddd.RequireOwner(ctx)
+	if err != nil {
+		return CreateConversationResult{}, err
+	}
 	a, err := uc.agents.FindByID(ctx, agentdomain.NewAgentId(cmd.AgentID))
 	if err != nil {
 		if errors.Is(err, agentdomain.ErrNotFound) {
@@ -41,6 +45,7 @@ func (uc *CreateConversationUseCase) Execute(ctx context.Context, cmd CreateConv
 
 	conv, err := conversationdomain.NewConversation(
 		conversationdomain.ConversationId(uc.ids.New()),
+		owner,
 		cmd.Title,
 		a.ID(),
 		a.Version(),

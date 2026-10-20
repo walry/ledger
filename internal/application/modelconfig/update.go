@@ -31,6 +31,9 @@ func (uc *UpdateModelConfigUseCase) Execute(ctx context.Context, cmd UpdateModel
 		}
 		return UpdateModelConfigResult{}, fmt.Errorf("modelconfig: load model config: %w", err)
 	}
+	if mc.OwnerID().IsZero() {
+		return UpdateModelConfigResult{}, errors.New("modelconfig: system default config cannot be modified")
+	}
 	if err := mc.Update(cmd.BaseURL, cmd.APIKey, cmd.Model, cmd.Parameters, uc.clk.Now()); err != nil {
 		return UpdateModelConfigResult{}, fmt.Errorf("modelconfig: update: %w", err)
 	}

@@ -1,6 +1,7 @@
 package report
 
 import (
+	"github.com/walry/ledger/internal/domain/ddd"
 	"github.com/walry/ledger/pkg/clock"
 	"github.com/walry/ledger/pkg/idgen"
 )
@@ -17,6 +18,6 @@ func NewFactory(ids idgen.Generator, clk clock.Clock) *Factory {
 }
 
 // Create 新建一份报告。
-func (f *Factory) Create(name string, source Source) (*Report, error) {
-	return NewReport(ReportId(f.ids.New()), name, source, f.clock.Now())
+func (f *Factory) Create(ownerID ddd.OwnerID, name string, source Source) (*Report, error) {
+	return NewReport(ReportId(f.ids.New()), ownerID, name, source, f.clock.Now())
 }

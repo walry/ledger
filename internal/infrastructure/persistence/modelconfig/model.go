@@ -7,13 +7,15 @@ import (
 	"encoding/json"
 	"time"
 
+	"github.com/walry/ledger/internal/domain/ddd"
 	domain "github.com/walry/ledger/internal/domain/modelconfig"
 )
 
 // ModelConfigRow is the persistence model for the ModelConfig aggregate.
 type ModelConfigRow struct {
 	ID        string    `gorm:"column:id;primaryKey;type:text"`
-	Name      string    `gorm:"column:name;type:text;not null;uniqueIndex:ux_model_configs_name"`
+	UserID    string    `gorm:"column:user_id;type:text;not null;default:'';uniqueIndex:ux_model_configs_user_name,priority:1"`
+	Name      string    `gorm:"column:name;type:text;not null;uniqueIndex:ux_model_configs_user_name,priority:2"`
 	Provider  string    `gorm:"column:provider;type:text;not null"`
 	BaseURL   string    `gorm:"column:base_url;type:text"`
 	APIKey    string    `gorm:"column:api_key;type:text"`
@@ -49,6 +51,7 @@ func paramsFromJSON(b []byte) domain.ModelParameters {
 func modelConfigToRow(m *domain.ModelConfig) *ModelConfigRow {
 	return &ModelConfigRow{
 		ID:        m.ID().String(),
+		UserID:    m.OwnerID().String(),
 		Name:      m.Name(),
 		Provider:  string(m.Provider()),
 		BaseURL:   m.BaseURL(),
@@ -63,7 +66,7 @@ func modelConfigToRow(m *domain.ModelConfig) *ModelConfigRow {
 
 func modelConfigFromRow(row *ModelConfigRow) *domain.ModelConfig {
 	return domain.RehydrateModelConfig(
-		domain.ModelConfigId(row.ID), row.Name, domain.ProviderType(row.Provider),
+		domain.ModelConfigId(row.ID), ddd.OwnerID(row.UserID), row.Name, domain.ProviderType(row.Provider),
 		row.BaseURL, row.APIKey, row.Model, paramsFromJSON(row.Params),
 		row.Enabled, row.CreatedAt, row.UpdatedAt,
 	)

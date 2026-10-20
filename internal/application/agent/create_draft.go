@@ -17,17 +17,29 @@ type CreateDraftUseCase struct {
 	repo    agentdomain.Repository
 	factory *agentdomain.Factory
 	models  modelconfigdomain.Repository
+	kbs     knowledgedomain.KnowledgeBaseRepository
 	clk     clock.Clock
 	bus     ddd.EventBus
 }
 
 // NewCreateDraftUseCase 创建草稿智能体用例。
-func NewCreateDraftUseCase(repo agentdomain.Repository, factory *agentdomain.Factory, models modelconfigdomain.Repository, clk clock.Clock, bus ddd.EventBus) *CreateDraftUseCase {
-	return &CreateDraftUseCase{repo: repo, factory: factory, models: models, clk: clk, bus: bus}
+func NewCreateDraftUseCase(
+	repo agentdomain.Repository,
+	factory *agentdomain.Factory,
+	models modelconfigdomain.Repository,
+	kbs knowledgedomain.KnowledgeBaseRepository,
+	clk clock.Clock,
+	bus ddd.EventBus,
+) *CreateDraftUseCase {
+	return &CreateDraftUseCase{repo: repo, factory: factory, models: models, kbs: kbs, clk: clk, bus: bus}
 }
 
 // Execute 执行创建。
 func (uc *CreateDraftUseCase) Execute(ctx context.Context, cmd CreateDraftCommand) (CreateDraftResult, error) {
+	owner, err := ddd.RequireOwner(ctx)
+	if err != nil {
+		return CreateDraftResult{}, err
+	}
 	mc, err := uc.models.FindByID(ctx, modelconfigdomain.NewModelConfigId(cmd.ModelConfigID))
 	if err != nil {
 		if errors.Is(err, modelconfigdomain.ErrNotFound) {
@@ -47,14 +59,21 @@ func (uc *CreateDraftUseCase) Execute(ctx context.Context, cmd CreateDraftComman
 
 	kbIDs := make([]knowledgedomain.KnowledgeBaseId, 0, len(cmd.KnowledgeBaseIDs))
 	for _, id := range cmd.KnowledgeBaseIDs {
-		kbIDs = append(kbIDs, knowledgedomain.NewKnowledgeBaseId(id))
+		kb, err := uc.kbs.FindByID(ctx, knowledgedomain.NewKnowledgeBaseId(id))
+		if err != nil {
+			if errors.Is(err, knowledgedomain.ErrNotFound) {
+				return CreateDraftResult{}, fmt.Errorf("agent: knowledge base %s not found: %w", id, err)
+			}
+			return CreateDraftResult{}, fmt.Errorf("agent: load knowledge base: %w", err)
+		}
+		kbIDs = append(kbIDs, kb.ID())
 	}
 	actx, err := agentdomain.NewAgentContext(kbIDs, cmd.MaxSteps, cmd.RetrievalTopK)
 	if err != nil {
 		return CreateDraftResult{}, fmt.Errorf("agent: build context: %w", err)
 	}
 
-	a, err := uc.factory.Create(cmd.Name, cmd.Description, prompt, ref, actx)
+	a, err := uc.factory.Create(owner, cmd.Name, cmd.Description, prompt, ref, actx)
 	if err != nil {
 		return CreateDraftResult{}, fmt.Errorf("agent: create agent: %w", err)
 	}

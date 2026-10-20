@@ -40,7 +40,7 @@ interfaces (HTTP)  →  application (用例)  →  domain (领域)
                                          infrastructure (技术)
 ```
 
-装配入口在 `cmd/api/main.go`，它是**唯一**知道「谁实现谁、谁订阅谁」的地方：
+装配入口在 `cmd/api/main.go`，依赖构造集中在 `cmd/api/providers.go`，通过 uber-go/dig 完成依赖注入。这里是**唯一**知道「谁实现谁、谁订阅谁」的地方：
 
 - 创建基础设施（数据库、LLM、向量库、解析器、事件总线……）
 - 构造领域服务（RAG Pipeline、Agent 执行器、上下文压缩器、数字员工）
@@ -74,7 +74,8 @@ interfaces (HTTP)  →  application (用例)  →  domain (领域)
 
 ```text
 ledger/
-├── cmd/api/main.go                 # 装配入口（唯一 DI / 订阅点）
+├── cmd/api/main.go                 # 启动入口（创建 dig 容器）
+├── cmd/api/providers.go            # 依赖提供者（唯一 DI / 订阅点）
 ├── configs/config.example.yaml     # 环境变量参考（应用不解析此文件）
 ├── internal/
 │   ├── domain/                     # 领域层（按子域分包）
@@ -148,6 +149,7 @@ export OPENAI_API_KEY="sk-..."
 export OPENAI_BASE_URL="https://api.openai.com/v1"
 export DEFAULT_MODEL="gpt-4o-mini"          # 可选：用于摘要等辅助调用
 export AUTO_MIGRATE=true
+export AUTH_SECRET="please-change-me"        # 登录令牌签名密钥
 ```
 
 ### 3. 运行
@@ -164,11 +166,18 @@ go run ./cmd/api
 ### 4. 冒烟测试
 
 ```bash
+# 注册并登录，拿到访问令牌（除注册/登录外，所有 /api 接口都需要 Bearer 令牌）
+curl -X POST localhost:8080/api/auth/register -H 'Content-Type: application/json' -d '{
+  "username":"demo","password":"demo12345","displayName":"演示用户"
+}'
+# 响应中的 token 用于后续请求
+export TOKEN="<token>"
+
 # 上传报告
-curl -F "file=@report.pdf" localhost:8080/api/reports
+curl -F "file=@report.pdf" localhost:8080/api/reports -H "Authorization: Bearer $TOKEN"
 
 # 构造一个 Agent 草稿并发布（modelConfigId 用播种出的默认配置）
-curl -X POST localhost:8080/api/agents -H 'Content-Type: application/json' -d '{
+curl -X POST localhost:8080/api/agents -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' -d '{
   "name":"财报助手","systemPrompt":"你是财报分析专家","modelConfigId":"<id>"
 }'
 ```
@@ -258,12 +267,36 @@ deploy/
 | `ANALYSIS_WORKERS` | `2` | 数字员工分析任务的并发 worker 数 |
 | `UPLOAD_DIR` | `$TMPDIR/ledger-uploads` | 上传报告原始文件的本地存储目录 |
 | `DEFAULT_KB_ID` | 空 | 若设置，则订阅 `ReportUploaded`，自动把新报告索引到该知识库 |
+| `AUTH_SECRET` | `ledger-dev-secret-change-me` | 登录令牌的 HMAC 签名密钥（生产环境务必替换） |
+| `AUTH_TOKEN_HOURS` | `168` | 登录令牌有效期（小时） |
 
 ---
 
 ## HTTP API
 
 所有响应统一封装：成功为 `{"data": ...}`，失败为 `{"error": "..."}`。路由前缀 `/api`。
+除 `/api/auth/register` 与 `/api/auth/login` 外，所有接口都需要请求头 `Authorization: Bearer <token>`。
+
+### 数据隔离
+
+除用户本身外，报告、知识库及其文档、智能体、会话、分析任务、模型配置、自定义工具都带有 `user_id`，
+仓储层按令牌中的当前用户过滤读写，跨用户访问会表现为 `404`。
+
+以下系统级数据对所有用户共享且不可修改：
+- 启动时播种的内置工具（`user_id` 为空且来源为 `builtin`）；
+- 启动时按 `DEFAULT_MODEL` 播种的默认模型配置（`user_id` 为空）。
+
+> 升级已有数据库时，若账号恰好只有一个，历史业务数据会自动归属该用户；多账号场景无法判断归属，历史数据保持不可见，避免错误划分。
+
+### 用户与认证
+
+| 方法 | 路径 | 说明 |
+| --- | --- | --- |
+| `POST` | `/api/auth/register` | 注册并登录 `{username, password, displayName?}`（用户名 3-32 位，密码至少 8 位） |
+| `POST` | `/api/auth/login` | 登录 `{username, password}` |
+| `GET` | `/api/auth/me` | 当前登录用户信息 |
+
+注册/登录成功返回 `{token, expiresAt, user}`。
 
 ### 报告
 

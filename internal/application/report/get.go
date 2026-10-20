@@ -10,12 +10,14 @@ import (
 
 // GetReportUseCase 查询单个报告详情。
 type GetReportUseCase struct {
-	repo reportdomain.Repository
+	repo       reportdomain.Repository
+	statements reportdomain.StatementRepository
+	jobs       reportdomain.JobRepository
 }
 
 // NewGetReportUseCase 创建查询报告用例。
-func NewGetReportUseCase(repo reportdomain.Repository) *GetReportUseCase {
-	return &GetReportUseCase{repo: repo}
+func NewGetReportUseCase(repo reportdomain.Repository, statements reportdomain.StatementRepository, jobs reportdomain.JobRepository) *GetReportUseCase {
+	return &GetReportUseCase{repo: repo, statements: statements, jobs: jobs}
 }
 
 // Execute 执行查询。
@@ -39,6 +41,52 @@ func (uc *GetReportUseCase) Execute(ctx context.Context, cmd GetReportCommand) (
 			Content: s.Content(),
 		})
 	}
+	statements := make([]StatementDTO, 0)
+	notes := make([]NoteDTO, 0)
+	if uc.statements != nil {
+		rows, err := uc.statements.ListByReport(ctx, id)
+		if err != nil {
+			return GetReportResult{}, fmt.Errorf("report: load statements: %w", err)
+		}
+		for _, s := range rows {
+			statements = append(statements, statementDTO(s))
+		}
+		noteRows, err := uc.statements.ListNotes(ctx, id)
+		if err != nil {
+			return GetReportResult{}, fmt.Errorf("report: load notes: %w", err)
+		}
+		for _, n := range noteRows {
+			notes = append(notes, NoteDTO{
+				NoteID:    n.ID().String(),
+				NoteNo:    n.NoteNo(),
+				NoteType:  n.NoteType(),
+				Title:     n.Title(),
+				Content:   n.Content(),
+				SortOrder: n.SortOrder(),
+				Method:    n.Method(),
+			})
+		}
+	}
+	jobs := make([]ReportJobDTO, 0)
+	if uc.jobs != nil {
+		rows, err := uc.jobs.ListByReport(ctx, id)
+		if err != nil {
+			return GetReportResult{}, fmt.Errorf("report: load jobs: %w", err)
+		}
+		for _, j := range rows {
+			jobs = append(jobs, ReportJobDTO{
+				JobID:       j.ID().String(),
+				Kind:        j.Kind().String(),
+				Status:      j.Status().String(),
+				Attempts:    j.Attempts(),
+				MaxAttempts: j.MaxAttempts(),
+				LastError:   j.LastError(),
+				RunAfter:    j.RunAfter(),
+				StartedAt:   j.StartedAt(),
+				FinishedAt:  j.FinishedAt(),
+			})
+		}
+	}
 	return GetReportResult{
 		ReportID:      r.ID().String(),
 		Name:          r.Name(),
@@ -49,5 +97,37 @@ func (uc *GetReportUseCase) Execute(ctx context.Context, cmd GetReportCommand) (
 		FailureReason: r.FailureReason(),
 		SectionCount:  len(sections),
 		Sections:      sections,
+		Statements:    statements,
+		Notes:         notes,
+		Jobs:          jobs,
 	}, nil
+}
+
+func statementDTO(s *reportdomain.Statement) StatementDTO {
+	items := make([]StatementItemDTO, 0, len(s.Items()))
+	for _, item := range s.Items() {
+		items = append(items, StatementItemDTO{
+			Label:       item.Label(),
+			Section:     item.Section(),
+			Level:       item.Level(),
+			SortOrder:   item.SortOrder(),
+			CurrentText: item.CurrentText(),
+			PriorText:   item.PriorText(),
+			Current:     item.Current(),
+			Prior:       item.Prior(),
+			IsTotal:     item.IsTotal(),
+		})
+	}
+	return StatementDTO{
+		StatementID: s.ID().String(),
+		Kind:        s.Kind().String(),
+		Scope:       s.Scope().String(),
+		Title:       s.Title(),
+		Period:      s.Period(),
+		Currency:    s.Currency(),
+		Unit:        s.Unit(),
+		Columns:     s.Columns(),
+		Method:      s.Method(),
+		Items:       items,
+	}
 }

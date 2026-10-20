@@ -37,5 +37,18 @@ DEFAULT_PROVIDER=openai
 # 分析任务并发 worker 数
 ANALYSIS_WORKERS=2
 
+# 报告解析/向量化任务 worker 数与重试策略
+REPORT_WORKERS=2
+REPORT_JOB_MAX_ATTEMPTS=3
+REPORT_JOB_LEASE_SECONDS=1800
+
+# 报告向量化使用的知识库；ID 为空时按名称自动查找或创建
+DEFAULT_KB_ID=
+DEFAULT_KB_NAME=财务报告知识库
+
 # 启动时自动迁移数据库
 AUTO_MIGRATE=true
+
+# 登录令牌签名密钥（生产环境务必替换为强随机值）与有效期（小时）
+AUTH_SECRET=
+AUTH_TOKEN_HOURS=168

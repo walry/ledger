@@ -20,7 +20,10 @@
             </a-tag>
           </template>
           <template v-else-if="column.key === 'actions'">
-            <a-button size="small" @click="openEdit(record)">编辑</a-button>
+            <a-tooltip v-if="record.System" title="系统默认配置对所有用户共享，不可修改">
+              <a-button size="small" disabled>编辑</a-button>
+            </a-tooltip>
+            <a-button v-else size="small" @click="openEdit(record)">编辑</a-button>
           </template>
         </template>
       </a-table>

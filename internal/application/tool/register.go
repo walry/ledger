@@ -27,6 +27,10 @@ func NewRegisterToolUseCase(repo tooldomain.Repository, handler tooldomain.Handl
 
 // Execute 执行注册。
 func (uc *RegisterToolUseCase) Execute(ctx context.Context, cmd RegisterToolCommand) (RegisterToolResult, error) {
+	owner, err := ddd.RequireOwner(ctx)
+	if err != nil {
+		return RegisterToolResult{}, err
+	}
 	if uc.handler == nil || !uc.handler.Has(cmd.HandlerName) {
 		return RegisterToolResult{}, fmt.Errorf("tool: handler %q not registered", cmd.HandlerName)
 	}
@@ -42,6 +46,7 @@ func (uc *RegisterToolUseCase) Execute(ctx context.Context, cmd RegisterToolComm
 
 	t, err := tooldomain.NewTool(
 		tooldomain.ToolId(uc.ids.New()),
+		owner,
 		cmd.Name,
 		cmd.Description,
 		cmd.Schema,

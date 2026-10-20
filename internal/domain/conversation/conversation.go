@@ -23,6 +23,7 @@ const (
 // Conversation 是会话聚合根（运行态）。
 type Conversation struct {
 	id           ConversationId
+	ownerID      ddd.OwnerID
 	title        string
 	agentID      agent.AgentId
 	agentVersion int
@@ -35,9 +36,12 @@ type Conversation struct {
 }
 
 // NewConversation 创建会话。
-func NewConversation(id ConversationId, title string, agentID agent.AgentId, agentVersion int, now time.Time) (*Conversation, error) {
+func NewConversation(id ConversationId, ownerID ddd.OwnerID, title string, agentID agent.AgentId, agentVersion int, now time.Time) (*Conversation, error) {
 	if id.IsZero() {
 		return nil, errors.New("conversation: id is required")
+	}
+	if ownerID.IsZero() {
+		return nil, errors.New("conversation: owner is required")
 	}
 	if agentID.IsZero() {
 		return nil, errors.New("conversation: agent id is required")
@@ -50,6 +54,7 @@ func NewConversation(id ConversationId, title string, agentID agent.AgentId, age
 	}
 	c := &Conversation{
 		id:           id,
+		ownerID:      ownerID,
 		title:        title,
 		agentID:      agentID,
 		agentVersion: agentVersion,
@@ -64,20 +69,23 @@ func NewConversation(id ConversationId, title string, agentID agent.AgentId, age
 
 // RehydrateConversation 从持久化状态重建会话。
 func RehydrateConversation(
-	id ConversationId, title string, agentID agent.AgentId, agentVersion int,
+	id ConversationId, ownerID ddd.OwnerID, title string, agentID agent.AgentId, agentVersion int,
 	turns []*Turn, summary *ConversationSummary, status Status, createdAt, updatedAt time.Time,
 ) *Conversation {
 	if turns == nil {
 		turns = make([]*Turn, 0)
 	}
 	return &Conversation{
-		id: id, title: title, agentID: agentID, agentVersion: agentVersion, turns: turns,
+		id: id, ownerID: ownerID, title: title, agentID: agentID, agentVersion: agentVersion, turns: turns,
 		summary: summary, status: status, createdAt: createdAt, updatedAt: updatedAt,
 	}
 }
 
 // ID 返回聚合标识。
 func (c *Conversation) ID() ConversationId { return c.id }
+
+// OwnerID 返回归属用户。
+func (c *Conversation) OwnerID() ddd.OwnerID { return c.ownerID }
 
 // Title 返回标题。
 func (c *Conversation) Title() string { return c.title }

@@ -38,5 +38,6 @@ func toToolSummary(t *tooldomain.Tool) ToolSummaryDTO {
 		Enabled:     t.Enabled(),
 		SourceKind:  string(t.Source().Kind()),
 		Version:     t.Version(),
+		System:      t.OwnerID().IsZero(),
 	}
 }

@@ -24,6 +24,7 @@ const (
 // Document 是文档聚合根，持有切片实体。
 type Document struct {
 	id            DocumentId
+	ownerID       ddd.OwnerID
 	kbID          KnowledgeBaseId
 	source        SourceRef
 	title         string
@@ -36,9 +37,12 @@ type Document struct {
 }
 
 // NewDocument 创建文档。
-func NewDocument(id DocumentId, kbID KnowledgeBaseId, source SourceRef, title string, now time.Time) (*Document, error) {
+func NewDocument(id DocumentId, ownerID ddd.OwnerID, kbID KnowledgeBaseId, source SourceRef, title string, now time.Time) (*Document, error) {
 	if id.IsZero() {
 		return nil, errors.New("knowledge: document id is required")
+	}
+	if ownerID.IsZero() {
+		return nil, errors.New("knowledge: document owner is required")
 	}
 	if kbID.IsZero() {
 		return nil, errors.New("knowledge: knowledge base id is required")
@@ -52,6 +56,7 @@ func NewDocument(id DocumentId, kbID KnowledgeBaseId, source SourceRef, title st
 	}
 	return &Document{
 		id:        id,
+		ownerID:   ownerID,
 		kbID:      kbID,
 		source:    source,
 		title:     title,
@@ -64,7 +69,7 @@ func NewDocument(id DocumentId, kbID KnowledgeBaseId, source SourceRef, title st
 
 // RehydrateDocument 从持久化状态重建文档。
 func RehydrateDocument(
-	id DocumentId, kbID KnowledgeBaseId, source SourceRef, title string,
+	id DocumentId, ownerID ddd.OwnerID, kbID KnowledgeBaseId, source SourceRef, title string,
 	chunks []*Chunk, status DocumentStatus, failureReason string,
 	createdAt, updatedAt time.Time,
 ) *Document {
@@ -72,13 +77,16 @@ func RehydrateDocument(
 		chunks = make([]*Chunk, 0)
 	}
 	return &Document{
-		id: id, kbID: kbID, source: source, title: title, chunks: chunks,
+		id: id, ownerID: ownerID, kbID: kbID, source: source, title: title, chunks: chunks,
 		status: status, failureReason: failureReason, createdAt: createdAt, updatedAt: updatedAt,
 	}
 }
 
 // ID 返回文档标识。
 func (d *Document) ID() DocumentId { return d.id }
+
+// OwnerID 返回归属用户。
+func (d *Document) OwnerID() ddd.OwnerID { return d.ownerID }
 
 // KnowledgeBaseID 返回所属知识库标识。
 func (d *Document) KnowledgeBaseID() KnowledgeBaseId { return d.kbID }

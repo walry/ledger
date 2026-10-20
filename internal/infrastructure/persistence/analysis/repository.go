@@ -9,6 +9,7 @@ import (
 	"gorm.io/gorm/clause"
 
 	domain "github.com/walry/ledger/internal/domain/analysis"
+	"github.com/walry/ledger/internal/domain/ddd"
 )
 
 // Repository is the GORM-backed implementation of analysis.Repository.
@@ -26,6 +27,13 @@ func (r *Repository) Save(ctx context.Context, t *domain.AnalysisTask) error {
 	if t == nil {
 		return errors.New("analysis: nil aggregate")
 	}
+	owner, err := ddd.RequireOwner(ctx)
+	if err != nil {
+		return err
+	}
+	if t.OwnerID() != owner {
+		return errors.New("analysis: owner mismatch")
+	}
 	return r.db.WithContext(ctx).
 		Clauses(clause.OnConflict{UpdateAll: true}).
 		Create(analysisTaskToRow(t)).Error
@@ -33,8 +41,14 @@ func (r *Repository) Save(ctx context.Context, t *domain.AnalysisTask) error {
 
 // FindByID loads a task, returning domain.ErrNotFound when absent.
 func (r *Repository) FindByID(ctx context.Context, id domain.AnalysisTaskId) (*domain.AnalysisTask, error) {
+	owner, err := ddd.RequireOwner(ctx)
+	if err != nil {
+		return nil, err
+	}
 	var row AnalysisTaskRow
-	err := r.db.WithContext(ctx).Where("id = ?", id.String()).First(&row).Error
+	err = r.db.WithContext(ctx).
+		Where("id = ? AND user_id = ?", id.String(), owner.String()).
+		First(&row).Error
 	if errors.Is(err, gorm.ErrRecordNotFound) {
 		return nil, domain.ErrNotFound
 	}
@@ -52,7 +66,7 @@ func (r *Repository) ClaimNextQueued(ctx context.Context) (*domain.AnalysisTask,
 	err := r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		var row AnalysisTaskRow
 		err := tx.Clauses(clause.Locking{Strength: "UPDATE", Options: "SKIP LOCKED"}).
-			Where("status = ?", string(domain.TaskQueued)).
+			Where("status = ? AND user_id <> ''", string(domain.TaskQueued)).
 			Order("created_at asc, id asc").
 			First(&row).Error
 		if errors.Is(err, gorm.ErrRecordNotFound) {
@@ -87,7 +101,11 @@ func (r *Repository) ClaimNextQueued(ctx context.Context) (*domain.AnalysisTask,
 
 // List returns tasks plus the total count.
 func (r *Repository) List(ctx context.Context, offset, limit int) ([]*domain.AnalysisTask, int64, error) {
-	scope := r.db.WithContext(ctx).Model(&AnalysisTaskRow{})
+	owner, err := ddd.RequireOwner(ctx)
+	if err != nil {
+		return nil, 0, err
+	}
+	scope := r.db.WithContext(ctx).Model(&AnalysisTaskRow{}).Where("user_id = ?", owner.String())
 
 	var total int64
 	if err := scope.Session(&gorm.Session{}).Count(&total).Error; err != nil {
@@ -115,5 +133,11 @@ func (r *Repository) List(ctx context.Context, offset, limit int) ([]*domain.Ana
 
 // Delete removes a task by id.
 func (r *Repository) Delete(ctx context.Context, id domain.AnalysisTaskId) error {
-	return r.db.WithContext(ctx).Where("id = ?", id.String()).Delete(&AnalysisTaskRow{}).Error
+	owner, err := ddd.RequireOwner(ctx)
+	if err != nil {
+		return err
+	}
+	return r.db.WithContext(ctx).
+		Where("id = ? AND user_id = ?", id.String(), owner.String()).
+		Delete(&AnalysisTaskRow{}).Error
 }

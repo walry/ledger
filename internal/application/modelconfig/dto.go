@@ -58,8 +58,10 @@ type ModelConfigDTO struct {
 	Model      string
 	Parameters modelconfigdomain.ModelParameters
 	Enabled    bool
-	CreatedAt  time.Time
-	UpdatedAt  time.Time
+	// System 表示系统默认配置，所有用户可见但不可修改。
+	System    bool
+	CreatedAt time.Time
+	UpdatedAt time.Time
 }
 
 // GetModelConfigCommand 是查询单个模型配置的输入。

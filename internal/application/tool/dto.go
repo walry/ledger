@@ -57,6 +57,8 @@ type ToolSummaryDTO struct {
 	Enabled     bool
 	SourceKind  string
 	Version     int
+	// System 表示系统内置工具，所有用户可见但不可启停。
+	System bool
 }
 
 // GetToolCommand 是查询单个工具的输入。

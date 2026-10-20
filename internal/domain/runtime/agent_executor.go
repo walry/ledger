@@ -22,17 +22,18 @@ import (
 
 // AgentExecutorConfig 是执行器依赖。
 type AgentExecutorConfig struct {
-	Agents        agent.Repository
-	Conversations conversation.Repository
-	Tools         tool.Repository
-	ToolFactory   tool.HandlerFactory
-	Models        modelconfig.ClientFactory
-	ModelConfigs  modelconfig.Repository
-	RAG           *RAGPipeline
-	Compressor    *convsrv.ContextCompressor
-	Events        ddd.EventBus
-	IDs           idgen.Generator
-	Clock         clock.Clock
+	Agents         agent.Repository
+	Conversations  conversation.Repository
+	Tools          tool.Repository
+	ToolFactory    tool.HandlerFactory
+	Models         modelconfig.ClientFactory
+	ModelConfigs   modelconfig.Repository
+	KnowledgeBases knowledge.KnowledgeBaseRepository
+	RAG            *RAGPipeline
+	Compressor     *convsrv.ContextCompressor
+	Events         ddd.EventBus
+	IDs            idgen.Generator
+	Clock          clock.Clock
 }
 
 // AgentExecutor 是 ReAct 循环执行器（领域服务）。
@@ -315,6 +316,15 @@ func (e *AgentExecutor) retrieve(ctx context.Context, a *agent.Agent, question s
 	kbIDs := override
 	if len(kbIDs) == 0 {
 		kbIDs = a.KnowledgeBaseIDs()
+	} else if e.cfg.KnowledgeBases != nil {
+		// 请求方可指定知识库；仅保留当前用户名下的，防止越权检索。
+		owned := make([]knowledge.KnowledgeBaseId, 0, len(kbIDs))
+		for _, id := range kbIDs {
+			if _, err := e.cfg.KnowledgeBases.FindByID(ctx, id); err == nil {
+				owned = append(owned, id)
+			}
+		}
+		kbIDs = owned
 	}
 	chunks, err := e.cfg.RAG.Retrieve(ctx, question, kbIDs, a.Context().RetrievalTopK())
 	if err != nil {

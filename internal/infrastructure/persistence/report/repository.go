@@ -7,6 +7,7 @@ import (
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 
+	"github.com/walry/ledger/internal/domain/ddd"
 	domain "github.com/walry/ledger/internal/domain/report"
 )
 
@@ -24,6 +25,13 @@ var _ domain.Repository = (*Repository)(nil)
 func (r *Repository) Save(ctx context.Context, agg *domain.Report) error {
 	if agg == nil {
 		return errors.New("report: nil aggregate")
+	}
+	owner, err := ddd.RequireOwner(ctx)
+	if err != nil {
+		return err
+	}
+	if agg.OwnerID() != owner {
+		return errors.New("report: owner mismatch")
 	}
 	return r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		root := reportToRow(agg)
@@ -47,8 +55,12 @@ func (r *Repository) Save(ctx context.Context, agg *domain.Report) error {
 
 // FindByID loads an aggregate by id, returning domain.ErrNotFound when absent.
 func (r *Repository) FindByID(ctx context.Context, id domain.ReportId) (*domain.Report, error) {
+	owner, err := ddd.RequireOwner(ctx)
+	if err != nil {
+		return nil, err
+	}
 	var row ReportRow
-	err := r.db.WithContext(ctx).Where("id = ?", id.String()).First(&row).Error
+	err = r.db.WithContext(ctx).Where("id = ? AND user_id = ?", id.String(), owner.String()).First(&row).Error
 	if errors.Is(err, gorm.ErrRecordNotFound) {
 		return nil, domain.ErrNotFound
 	}
@@ -64,7 +76,11 @@ func (r *Repository) FindByID(ctx context.Context, id domain.ReportId) (*domain.
 
 // List returns reports matching the query plus the total count.
 func (r *Repository) List(ctx context.Context, q domain.ListQuery) ([]*domain.Report, int64, error) {
-	scope := r.db.WithContext(ctx).Model(&ReportRow{})
+	owner, err := ddd.RequireOwner(ctx)
+	if err != nil {
+		return nil, 0, err
+	}
+	scope := r.db.WithContext(ctx).Model(&ReportRow{}).Where("user_id = ?", owner.String())
 	if q.Status != "" {
 		scope = scope.Where("status = ?", string(q.Status))
 	}
@@ -103,7 +119,13 @@ func (r *Repository) List(ctx context.Context, q domain.ListQuery) ([]*domain.Re
 
 // Delete removes the aggregate and (via cascade) its sections.
 func (r *Repository) Delete(ctx context.Context, id domain.ReportId) error {
-	return r.db.WithContext(ctx).Where("id = ?", id.String()).Delete(&ReportRow{}).Error
+	owner, err := ddd.RequireOwner(ctx)
+	if err != nil {
+		return err
+	}
+	return r.db.WithContext(ctx).
+		Where("id = ? AND user_id = ?", id.String(), owner.String()).
+		Delete(&ReportRow{}).Error
 }
 
 func (r *Repository) loadSections(ctx context.Context, reportID string) ([]*domain.Section, error) {

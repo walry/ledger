@@ -25,8 +25,13 @@ func NewCreateModelConfigUseCase(repo modelconfigdomain.Repository, ids idgen.Ge
 
 // Execute 执行创建。
 func (uc *CreateModelConfigUseCase) Execute(ctx context.Context, cmd CreateModelConfigCommand) (CreateModelConfigResult, error) {
+	owner, err := ddd.RequireOwner(ctx)
+	if err != nil {
+		return CreateModelConfigResult{}, err
+	}
 	mc, err := modelconfigdomain.NewModelConfig(
 		modelconfigdomain.ModelConfigId(uc.ids.New()),
+		owner,
 		cmd.Name,
 		cmd.Provider,
 		cmd.BaseURL,

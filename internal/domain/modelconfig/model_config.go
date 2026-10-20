@@ -12,6 +12,7 @@ import (
 // ModelConfig 是模型连接配置聚合根（配置态）。
 type ModelConfig struct {
 	id        ModelConfigId
+	ownerID   ddd.OwnerID
 	name      string
 	provider  ProviderType
 	baseURL   string
@@ -24,8 +25,8 @@ type ModelConfig struct {
 	events    []ddd.DomainEvent
 }
 
-// NewModelConfig 创建模型配置。
-func NewModelConfig(id ModelConfigId, name string, provider ProviderType, baseURL, apiKey, model string, params ModelParameters, now time.Time) (*ModelConfig, error) {
+// NewModelConfig 创建模型配置。ownerID 为空表示系统默认配置，对所有用户可见但不可修改。
+func NewModelConfig(id ModelConfigId, ownerID ddd.OwnerID, name string, provider ProviderType, baseURL, apiKey, model string, params ModelParameters, now time.Time) (*ModelConfig, error) {
 	if id.IsZero() {
 		return nil, errors.New("modelconfig: id is required")
 	}
@@ -45,6 +46,7 @@ func NewModelConfig(id ModelConfigId, name string, provider ProviderType, baseUR
 	}
 	mc := &ModelConfig{
 		id:        id,
+		ownerID:   ownerID,
 		name:      name,
 		provider:  provider,
 		baseURL:   strings.TrimRight(baseURL, "/"),
@@ -61,17 +63,20 @@ func NewModelConfig(id ModelConfigId, name string, provider ProviderType, baseUR
 
 // RehydrateModelConfig 从持久化状态重建配置。
 func RehydrateModelConfig(
-	id ModelConfigId, name string, provider ProviderType, baseURL, apiKey, model string,
+	id ModelConfigId, ownerID ddd.OwnerID, name string, provider ProviderType, baseURL, apiKey, model string,
 	params ModelParameters, enabled bool, createdAt, updatedAt time.Time,
 ) *ModelConfig {
 	return &ModelConfig{
-		id: id, name: name, provider: provider, baseURL: baseURL, apiKey: apiKey,
+		id: id, ownerID: ownerID, name: name, provider: provider, baseURL: baseURL, apiKey: apiKey,
 		model: model, params: params, enabled: enabled, createdAt: createdAt, updatedAt: updatedAt,
 	}
 }
 
 // ID 返回聚合标识。
 func (m *ModelConfig) ID() ModelConfigId { return m.id }
+
+// OwnerID 返回归属用户；空值表示系统默认配置。
+func (m *ModelConfig) OwnerID() ddd.OwnerID { return m.ownerID }
 
 // Name 返回名称。
 func (m *ModelConfig) Name() string { return m.name }

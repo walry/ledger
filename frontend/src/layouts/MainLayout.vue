@@ -18,6 +18,17 @@
       <a-layout-header class="header">
         <span class="trigger" @click="collapsed = !collapsed">☰</span>
         <span class="title">{{ currentTitle }}</span>
+        <a-dropdown placement="bottomRight">
+          <span class="user">
+            <UserOutlined />
+            <span class="user-name">{{ auth.displayName }}</span>
+          </span>
+          <template #overlay>
+            <a-menu @click="onUserMenuClick">
+              <a-menu-item key="logout">退出登录</a-menu-item>
+            </a-menu>
+          </template>
+        </a-dropdown>
       </a-layout-header>
 
       <a-layout-content>
@@ -47,9 +58,12 @@ import {
   SearchOutlined,
   ThunderboltOutlined,
   ToolOutlined,
+  UserOutlined,
 } from '@ant-design/icons-vue'
+import { useAuthStore } from '@/stores/auth'
 const route = useRoute()
 const router = useRouter()
+const auth = useAuthStore()
 const collapsed = ref(false)
 
 const menuItems = [
@@ -78,6 +92,13 @@ const currentTitle = computed(() => (route.meta.title as string) ?? '')
 function onMenuClick({ key }: { key: string }) {
   if (key !== route.path) router.push(key)
 }
+
+function onUserMenuClick({ key }: { key: string }) {
+  if (key === 'logout') {
+    auth.logout()
+    router.replace({ name: 'login' })
+  }
+}
 </script>
 
 <style scoped>
@@ -105,7 +126,28 @@ function onMenuClick({ key }: { key: string }) {
 }
 
 .title {
+  flex: 1;
   font-size: 16px;
   font-weight: 500;
+}
+
+.user {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  padding: 4px 8px;
+  border-radius: 6px;
+  cursor: pointer;
+}
+
+.user:hover {
+  background: rgba(0, 0, 0, 0.04);
+}
+
+.user-name {
+  max-width: 160px;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
 }
 </style>

@@ -1,4 +1,5 @@
 import { baseURL } from './client'
+import { getToken } from '@/utils/auth'
 import type { AskPayload, TokenUsage } from '@/types'
 
 export interface StreamToolCall {
@@ -45,11 +46,15 @@ export function askStream(payload: AskPayload, handlers: StreamHandlers): Stream
 }
 
 async function run(url: string, signal: AbortSignal, handlers: StreamHandlers): Promise<void> {
+  const headers: Record<string, string> = { Accept: 'text/event-stream' }
+  const token = getToken()
+  if (token) headers.Authorization = `Bearer ${token}`
+
   let response: Response
   try {
     response = await fetch(url, {
       method: 'GET',
-      headers: { Accept: 'text/event-stream' },
+      headers,
       signal,
     })
   } catch (e) {

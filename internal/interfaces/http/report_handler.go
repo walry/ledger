@@ -11,22 +11,22 @@ import (
 
 // ReportHandler 处理财务报告相关请求。
 type ReportHandler struct {
-	upload *reportapp.UploadReportUseCase
-	parse  *reportapp.ParseReportUseCase
-	get    *reportapp.GetReportUseCase
-	list   *reportapp.ListReportsUseCase
-	files  FileStore
+	upload  *reportapp.UploadReportUseCase
+	enqueue *reportapp.EnqueueJobUseCase
+	get     *reportapp.GetReportUseCase
+	list    *reportapp.ListReportsUseCase
+	files   FileStore
 }
 
 // NewReportHandler 创建处理器。
 func NewReportHandler(
 	upload *reportapp.UploadReportUseCase,
-	parse *reportapp.ParseReportUseCase,
+	enqueue *reportapp.EnqueueJobUseCase,
 	get *reportapp.GetReportUseCase,
 	list *reportapp.ListReportsUseCase,
 	files FileStore,
 ) *ReportHandler {
-	return &ReportHandler{upload: upload, parse: parse, get: get, list: list, files: files}
+	return &ReportHandler{upload: upload, enqueue: enqueue, get: get, list: list, files: files}
 }
 
 // Upload 上传报告（multipart/form-data，字段名 file，可选 name）。
@@ -68,37 +68,17 @@ func (h *ReportHandler) Upload(c *gin.Context) {
 		respondError(c, err)
 		return
 	}
-	respondCreated(c, gin.H{"reportId": res.ReportID})
+	respondCreated(c, gin.H{"reportId": res.ReportID, "jobId": res.JobID})
 }
 
-// Parse 解析已上传的报告（从存储读取原始文件）。
+// Parse 重新入队解析/抽取任务。
 func (h *ReportHandler) Parse(c *gin.Context) {
-	ctx := c.Request.Context()
-	id := c.Param("id")
-	detail, err := h.get.Execute(ctx, reportapp.GetReportCommand{ReportID: id})
+	res, err := h.enqueue.Parse(c.Request.Context(), c.Param("id"))
 	if err != nil {
 		respondError(c, err)
 		return
 	}
-	var data []byte
-	if detail.StoragePath != "" {
-		data, err = h.files.Load(ctx, detail.StoragePath)
-		if err != nil {
-			respondError(c, err)
-			return
-		}
-	}
-	res, err := h.parse.Execute(ctx, reportapp.ParseReportCommand{
-		ReportID:    id,
-		Data:        data,
-		Filename:    detail.Filename,
-		ContentType: detail.ContentType,
-	})
-	if err != nil {
-		respondError(c, err)
-		return
-	}
-	respond(c, nethttp.StatusOK, gin.H{"reportId": res.ReportID, "sectionCount": res.SectionCount})
+	respond(c, nethttp.StatusAccepted, gin.H{"jobId": res.JobID, "status": res.Status})
 }
 
 // Get 查询报告详情。

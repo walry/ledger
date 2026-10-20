@@ -1,6 +1,7 @@
 package agent
 
 import (
+	"github.com/walry/ledger/internal/domain/ddd"
 	"github.com/walry/ledger/pkg/clock"
 	"github.com/walry/ledger/pkg/idgen"
 )
@@ -17,8 +18,8 @@ func NewFactory(ids idgen.Generator, clk clock.Clock) *Factory {
 }
 
 // Create 创建草稿智能体。
-func (f *Factory) Create(name, description string, prompt SystemPrompt, modelRef ModelConfigRef, ctx AgentContext) (*Agent, error) {
-	return NewAgent(AgentId(f.ids.New()), name, description, prompt, modelRef, ctx, f.clock.Now())
+func (f *Factory) Create(ownerID ddd.OwnerID, name, description string, prompt SystemPrompt, modelRef ModelConfigRef, ctx AgentContext) (*Agent, error) {
+	return NewAgent(AgentId(f.ids.New()), ownerID, name, description, prompt, modelRef, ctx, f.clock.Now())
 }
 
 // NewVersion 基于已有智能体派生一个新版本（草稿，版本号 +1）。
@@ -26,6 +27,7 @@ func (f *Factory) NewVersion(base *Agent) (*Agent, error) {
 	// 复用聚合的只读访问器，仅复制配置（不复制事件）。
 	next, err := NewAgent(
 		AgentId(f.ids.New()),
+		base.OwnerID(),
 		base.Name(),
 		base.Description(),
 		base.SystemPrompt(),

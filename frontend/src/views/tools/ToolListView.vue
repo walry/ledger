@@ -18,7 +18,11 @@
             <StatusTag :status="record.SourceKind" />
           </template>
           <template v-else-if="column.key === 'Enabled'">
+            <a-tooltip v-if="record.System" title="系统内置工具对所有人共享，不可启停">
+              <a-switch :checked="record.Enabled" disabled />
+            </a-tooltip>
             <a-switch
+              v-else
               :checked="record.Enabled"
               @change="(checked: boolean) => toggle(record, checked)"
             />

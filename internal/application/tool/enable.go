@@ -31,6 +31,9 @@ func (uc *EnableToolUseCase) Execute(ctx context.Context, cmd EnableToolCommand)
 		}
 		return EnableToolResult{}, fmt.Errorf("tool: load tool: %w", err)
 	}
+	if t.OwnerID().IsZero() {
+		return EnableToolResult{}, errors.New("tool: builtin tools are shared and cannot be toggled")
+	}
 	now := uc.clk.Now()
 	if cmd.Enabled {
 		t.Enable(now)

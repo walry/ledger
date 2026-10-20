@@ -16,6 +16,7 @@ import (
 // 不变量：仅草稿可编辑；发布后配置冻结，需通过新版本修改。
 type Agent struct {
 	id            AgentId
+	ownerID       ddd.OwnerID
 	name          string
 	description   string
 	status        Status
@@ -33,9 +34,12 @@ type Agent struct {
 }
 
 // NewAgent 创建草稿智能体。
-func NewAgent(id AgentId, name, description string, prompt SystemPrompt, modelRef ModelConfigRef, ctx AgentContext, now time.Time) (*Agent, error) {
+func NewAgent(id AgentId, ownerID ddd.OwnerID, name, description string, prompt SystemPrompt, modelRef ModelConfigRef, ctx AgentContext, now time.Time) (*Agent, error) {
 	if id.IsZero() {
 		return nil, errors.New("agent: id is required")
+	}
+	if ownerID.IsZero() {
+		return nil, errors.New("agent: owner is required")
 	}
 	name = strings.TrimSpace(name)
 	if name == "" {
@@ -46,6 +50,7 @@ func NewAgent(id AgentId, name, description string, prompt SystemPrompt, modelRe
 	}
 	a := &Agent{
 		id:           id,
+		ownerID:      ownerID,
 		name:         name,
 		description:  description,
 		status:       StatusDraft,
@@ -64,7 +69,7 @@ func NewAgent(id AgentId, name, description string, prompt SystemPrompt, modelRe
 
 // RehydrateAgent 从持久化状态重建智能体。
 func RehydrateAgent(
-	id AgentId, name, description string, status Status, prompt SystemPrompt, modelRef ModelConfigRef,
+	id AgentId, ownerID ddd.OwnerID, name, description string, status Status, prompt SystemPrompt, modelRef ModelConfigRef,
 	skills []SkillBinding, tools []ToolBinding, ctx AgentContext, version, parentVersion int,
 	createdAt, updatedAt time.Time, publishedAt *time.Time,
 ) *Agent {
@@ -75,7 +80,7 @@ func RehydrateAgent(
 		tools = make([]ToolBinding, 0)
 	}
 	return &Agent{
-		id: id, name: name, description: description, status: status, systemPrompt: prompt,
+		id: id, ownerID: ownerID, name: name, description: description, status: status, systemPrompt: prompt,
 		modelRef: modelRef, skills: skills, tools: tools, context: ctx, version: version,
 		parentVersion: parentVersion, createdAt: createdAt, updatedAt: updatedAt, publishedAt: publishedAt,
 	}
@@ -83,6 +88,9 @@ func RehydrateAgent(
 
 // ID 返回聚合标识。
 func (a *Agent) ID() AgentId { return a.id }
+
+// OwnerID 返回归属用户。
+func (a *Agent) OwnerID() ddd.OwnerID { return a.ownerID }
 
 // Name 返回名称。
 func (a *Agent) Name() string { return a.name }

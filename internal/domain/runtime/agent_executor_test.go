@@ -8,6 +8,7 @@ import (
 
 	agentdomain "github.com/walry/ledger/internal/domain/agent"
 	conversationdomain "github.com/walry/ledger/internal/domain/conversation"
+	"github.com/walry/ledger/internal/domain/ddd"
 	modelconfigdomain "github.com/walry/ledger/internal/domain/modelconfig"
 	tooldomain "github.com/walry/ledger/internal/domain/tool"
 	"github.com/walry/ledger/pkg/clock"
@@ -257,7 +258,7 @@ func newFixture(t *testing.T, streaming bool) *fixture {
 
 	// 模型配置
 	mc, err := modelconfigdomain.NewModelConfig(
-		modelconfigdomain.NewModelConfigId("mc-1"), "test", modelconfigdomain.ProviderOpenAI,
+		modelconfigdomain.NewModelConfigId("mc-1"), ddd.OwnerID("user-1"), "test", modelconfigdomain.ProviderOpenAI,
 		"http://localhost", "key", "gpt-test", modelconfigdomain.DefaultParameters(), now)
 	if err != nil {
 		t.Fatalf("model config: %v", err)
@@ -272,7 +273,7 @@ func newFixture(t *testing.T, streaming bool) *fixture {
 	}, "expression")
 	src, _ := tooldomain.NewToolSource(tooldomain.SourceBuiltin, "", nil)
 	href, _ := tooldomain.NewHandlerRef("calculator")
-	toolAgg, err := tooldomain.NewTool(tooldomain.NewToolId("tool-1"), "calculator", "计算", toolSchema, src, href, 5*time.Second, now)
+	toolAgg, err := tooldomain.NewTool(tooldomain.NewToolId("tool-1"), ddd.OwnerID("user-1"), "calculator", "计算", toolSchema, src, href, 5*time.Second, now)
 	if err != nil {
 		t.Fatalf("tool: %v", err)
 	}
@@ -284,7 +285,7 @@ func newFixture(t *testing.T, streaming bool) *fixture {
 	prompt, _ := agentdomain.NewSystemPrompt("你是财报分析助手。")
 	ref, _ := agentdomain.NewModelConfigRef(mc.ID(), mc.Model(), mc.Provider())
 	actx, _ := agentdomain.NewAgentContext(nil, 4, 3)
-	agentAgg, err := agentdomain.NewAgent(agentdomain.NewAgentId("agent-1"), "财报助手", "", prompt, ref, actx, now)
+	agentAgg, err := agentdomain.NewAgent(agentdomain.NewAgentId("agent-1"), ddd.OwnerID("user-1"), "财报助手", "", prompt, ref, actx, now)
 	if err != nil {
 		t.Fatalf("agent: %v", err)
 	}
@@ -301,7 +302,7 @@ func newFixture(t *testing.T, streaming bool) *fixture {
 	}
 
 	// 会话
-	conv, err := conversationdomain.NewConversation(conversationdomain.NewConversationId("conv-1"), "测试会话", agentAgg.ID(), agentAgg.Version(), now)
+	conv, err := conversationdomain.NewConversation(conversationdomain.NewConversationId("conv-1"), ddd.OwnerID("user-1"), "测试会话", agentAgg.ID(), agentAgg.Version(), now)
 	if err != nil {
 		t.Fatalf("conversation: %v", err)
 	}
