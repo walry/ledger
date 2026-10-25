@@ -145,12 +145,11 @@ cp configs/config.example.yaml .env   # 内容仅供参考，按 shell/部署平
 
 ```bash
 export DATABASE_DSN="postgres://user:pass@localhost:5432/ledger?sslmode=disable"
-export OPENAI_API_KEY="sk-..."
-export OPENAI_BASE_URL="https://api.openai.com/v1"
-export DEFAULT_MODEL="gpt-4o-mini"          # 可选：用于摘要等辅助调用
 export AUTO_MIGRATE=true
 export AUTH_SECRET="please-change-me"        # 登录令牌签名密钥
 ```
+
+模型连接（对话 / Embedding / 重排）不再通过环境变量配置，启动后在「模型配置」页面按用途添加并设为生效即可。
 
 ### 3. 运行
 
@@ -159,9 +158,7 @@ go run ./cmd/api
 # 启动后监听 :8080，健康检查：curl localhost:8080/healthz
 ```
 
-首次启动会自动建表（`AUTO_MIGRATE=true`），并**播种**：
-- 一个默认模型配置（当设置了 `DEFAULT_MODEL` 且提供了 API Key）
-- 四个内置工具：`calculator`、`http_request`、`web_search`、`sql_query`
+首次启动会自动建表（`AUTO_MIGRATE=true`），并**播种**四个内置工具：`calculator`、`http_request`、`web_search`、`sql_query`。
 
 ### 4. 冒烟测试
 
@@ -176,7 +173,7 @@ export TOKEN="<token>"
 # 上传报告
 curl -F "file=@report.pdf" localhost:8080/api/reports -H "Authorization: Bearer $TOKEN"
 
-# 构造一个 Agent 草稿并发布（modelConfigId 用播种出的默认配置）
+# 构造一个 Agent 草稿并发布（modelConfigId 用已创建的对话模型配置 ID）
 curl -X POST localhost:8080/api/agents -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' -d '{
   "name":"财报助手","systemPrompt":"你是财报分析专家","modelConfigId":"<id>"
 }'
@@ -201,7 +198,7 @@ curl -X POST localhost:8080/api/agents -H "Authorization: Bearer $TOKEN" -H 'Con
 
 ```bash
 cp .env.example .env
-# 至少修改 POSTGRES_PASSWORD，并填写 OPENAI_API_KEY 等模型配置
+# 至少修改 POSTGRES_PASSWORD，并按需调整 VECTOR_DIMENSION
 ```
 
 ### 2. 启动
@@ -239,7 +236,7 @@ deploy/
 └── postgres/init/01-vector.sql  # 初始化 pgvector 扩展
 ```
 
-> 修改 `VECTOR_DIMENSION` 或 `EMBEDDING_DIMENSION` 后，已有 `knowledge_vectors` 表的向量列维度不会自动变更，需要重建该表（或重建数据卷）。
+> 修改 `VECTOR_DIMENSION` 后，已有 `knowledge_vectors` 表的向量列维度不会自动变更，需要重建该表（或重建数据卷）。Embedding 配置的维度必须与该值一致。
 
 ---
 
@@ -252,15 +249,7 @@ deploy/
 | `HTTP_ADDR` | `:8080` | HTTP 监听地址 |
 | `DATABASE_DSN` | 空（**必填**） | PostgreSQL DSN |
 | `AUTO_MIGRATE` | `true` | 启动时自动建表 |
-| `OPENAI_API_KEY` | 空 | OpenAI 兼容 Key |
-| `OPENAI_BASE_URL` | `https://api.openai.com/v1` | OpenAI 兼容 Base URL |
-| `ANTHROPIC_API_KEY` | 空 | Anthropic Key |
-| `ANTHROPIC_BASE_URL` | `https://api.anthropic.com` | Anthropic Base URL |
-| `EMBEDDING_MODEL` | `text-embedding-3-small` | Embedding 模型名 |
-| `EMBEDDING_DIMENSION` | `1536` | Embedding 维度 |
-| `VECTOR_DIMENSION` | `1536` | pgvector 列维度（须与 embedding 维度一致） |
-| `DEFAULT_MODEL` | 空 | 默认模型（摘要等辅助调用 + 首次播种模型配置） |
-| `DEFAULT_PROVIDER` | `openai` | 默认供应商：`openai` / `anthropic` / `openai_compatible` |
+| `VECTOR_DIMENSION` | `1536` | pgvector 列维度；Embedding 配置的维度须与此一致 |
 | `WEB_SEARCH_ENDPOINT` | 空 | `web_search` 工具的后端地址（空则工具不可用） |
 | `WEB_SEARCH_API_KEY` | 空 | 网络搜索 Key |
 | `SQL_DSN` | 空 | `sql_query` 工具的数据源（空则禁用，仅允许 SELECT） |
@@ -284,7 +273,7 @@ deploy/
 
 以下系统级数据对所有用户共享且不可修改：
 - 启动时播种的内置工具（`user_id` 为空且来源为 `builtin`）；
-- 启动时按 `DEFAULT_MODEL` 播种的默认模型配置（`user_id` 为空）。
+- 历史遗留的系统默认模型配置（`user_id` 为空），用户可引用但不可修改，也不能设为生效配置。
 
 > 升级已有数据库时，若账号恰好只有一个，历史业务数据会自动归属该用户；多账号场景无法判断归属，历史数据保持不可见，避免错误划分。
 
@@ -378,10 +367,23 @@ deploy/
 | `POST` | `/api/tools` | 注册工具 `{name, description?, handlerName, schema, sourceKind?, sourceUri?, sourceConfig?, timeoutSeconds?}` |
 | `GET` | `/api/tools/:id` | 工具详情（含 Schema） |
 | `POST` | `/api/tools/:id/enable` | 启用/停用 `{enabled}` |
-| `GET` | `/api/model-configs` | 分页列表（不返回 API Key） |
-| `POST` | `/api/model-configs` | 创建模型配置 `{name, provider, baseUrl?, apiKey?, model, parameters?}` |
+| `GET` | `/api/model-configs` | 分页列表，可按用途过滤 `?usage=chat|embedding|rerank`（不返回 API Key） |
+| `POST` | `/api/model-configs` | 创建 `{name, usage, provider, baseUrl?, apiKey?, model, dimension?, parameters?}` |
 | `GET` | `/api/model-configs/:id` | 模型配置详情（不返回 API Key） |
-| `PUT` | `/api/model-configs/:id` | 更新模型配置 `{model, baseUrl?, apiKey?, parameters?}` |
+| `PUT` | `/api/model-configs/:id` | 更新 `{usage?, model, baseUrl?, apiKey?, dimension?, parameters?}` |
+| `POST` | `/api/model-configs/:id/activate` | 设为该用途的生效配置 |
+
+用途与厂商支持关系：
+
+| 用途 | 可选厂商 |
+| --- | --- |
+| `chat` | `openai` / `anthropic` / `openai_compatible` |
+| `embedding` | `openai` / `openai_compatible`（`dimension` 必须等于 `VECTOR_DIMENSION`） |
+| `rerank` | `cohere` / `jina` / `rerank_compatible` |
+
+> `baseUrl` 要填到 API 版本前缀为止：客户端只在其后拼接 `/chat/completions`、`/embeddings` 等路径。
+> 例如 OpenAI 为 `https://api.openai.com/v1`，阿里云百炼兼容模式为
+> `https://dashscope.aliyuncs.com/compatible-mode/v1`；只填域名会返回 404。
 
 ### 其他
 
@@ -431,7 +433,7 @@ DigitalEmployee 领域服务         读取任务 → 新建 Conversation → �
 
 ### 上下文压缩
 
-`conversation/service.ContextCompressor` 支持多种策略：`Truncation`（截断）、`Summarizing`（LLM 摘要）、`SlidingWindowSummary`（滑动窗口 + 滚动摘要，**推荐**，启动时若配置了默认模型则自动启用）。压缩 prompt 要求逐字保留 UUID、路径、URL 等标识符，且不切断工具调用对。
+`conversation/service.ContextCompressor` 支持多种策略：`Truncation`（截断）、`Summarizing`（LLM 摘要）、`SlidingWindowSummary`（滑动窗口 + 滚动摘要，**推荐**，按当前用户生效的对话配置自动解析模型）。压缩 prompt 要求逐字保留 UUID、路径、URL 等标识符，且不切断工具调用对。
 
 ---
 
@@ -476,10 +478,21 @@ frontend/src/
 ## 开发
 
 ```bash
+./scripts/dev.sh            # 一键启动：Postgres 容器 + 后端 API（air 热重载）
+./scripts/dev.sh --web      # 同时启动前端 Vite（http://localhost:5173）
+./scripts/dev.sh --no-db    # 不启容器，使用 DATABASE_DSN 指定的外部数据库
+./scripts/dev.sh --no-reload  # 关闭热重载，直接 go run
+```
+
+后端默认用 [air](https://github.com/air-verse/air) 热重载（配置见 [`.air.toml`](.air.toml)）：改动 `.go` 文件后自动重新编译并重启进程，构建产物与日志在 `.dev/`；脚本未找到 `air` 时会自动 `go install`，失败则回退 `go run`。脚本还会从根目录 `.env` 加载环境变量（已显式导出的同名变量优先；文件不存在时从 `.env.example` 复制），未设置 `DATABASE_DSN` 时按 `POSTGRES_*` 拼出本机 DSN，等数据库就绪后再启动后端；上传文件默认落在 `.dev/uploads`，退出时一并停止前端进程。
+
+手动执行：
+
+```bash
 go build ./...        # 编译
 go test ./...         # 运行测试（当前覆盖 domain/agent、domain/report、domain/runtime）
 go vet ./...          # 静态检查
-go run ./cmd/api      # 本地启动
+go run ./cmd/api      # 本地启动（需自行 export DATABASE_DSN 等环境变量）
 ```
 
 前端开发见 [前端（frontend/）](#前端frontend)。

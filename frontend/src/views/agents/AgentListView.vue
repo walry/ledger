@@ -129,7 +129,9 @@ function onTableChange(p: { current?: number; pageSize?: number }) {
 
 // 下拉选项
 const modelOptions = computed(() =>
-  modelStore.items.map((m) => ({ label: `${m.Name}（${m.Model}）`, value: m.ConfigID })),
+  modelStore.items
+    .filter((m) => m.Usage === 'chat')
+    .map((m) => ({ label: `${m.Name}（${m.Model}）`, value: m.ConfigID })),
 )
 const kbOptions = ref<{ label: string; value: string }[]>([])
 

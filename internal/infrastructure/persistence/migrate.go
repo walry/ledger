@@ -66,6 +66,26 @@ func AutoMigrate(db *gorm.DB) error {
 	)
 }
 
+// BackfillModelConfigUsage 把历史模型配置归类为对话用途，并为每个用户每个用途
+// 补选一条生效配置，保证升级后对话/向量化链路仍可直接使用。
+func BackfillModelConfigUsage(db *gorm.DB) error {
+	if err := db.Exec("UPDATE model_configs SET usage = 'chat' WHERE usage IS NULL OR usage = ''").Error; err != nil {
+		return err
+	}
+	return db.Exec(`UPDATE model_configs c SET is_active = true
+		WHERE c.enabled = true
+		  AND c.id IN (
+			SELECT DISTINCT ON (user_id, usage) id
+			FROM model_configs
+			WHERE enabled = true
+			ORDER BY user_id, usage, created_at ASC, id ASC
+		  )
+		  AND NOT EXISTS (
+			SELECT 1 FROM model_configs a
+			WHERE a.user_id = c.user_id AND a.usage = c.usage AND a.is_active = true
+		  )`).Error
+}
+
 // BackfillLegacyOwner 把历史数据（user_id 为空）归属到唯一的用户。
 //
 // 仅当数据库里恰好只有一个账号时执行；多账号场景无法判断历史数据归属，

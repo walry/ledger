@@ -66,6 +66,7 @@ type Deps struct {
 	UpdateModelConfig *modelconfigapp.UpdateModelConfigUseCase
 	ListModelConfigs  *modelconfigapp.ListModelConfigsUseCase
 	GetModelConfig    *modelconfigapp.GetModelConfigUseCase
+	ActivateModel     *modelconfigapp.ActivateModelConfigUseCase
 
 	RegisterUser *userapp.RegisterUserUseCase
 	LoginUser    *userapp.LoginUserUseCase
@@ -94,7 +95,7 @@ func NewRouter(d Deps) *gin.Engine {
 	qa := NewQAHandler(d.Ask, d.AskStream)
 	analysis := NewAnalysisHandler(d.SubmitTask, d.RunTask, d.GetResult, d.ListTasks)
 	tools := NewToolHandler(d.RegisterTool, d.EnableTool, d.ListTools, d.GetTool)
-	models := NewModelConfigHandler(d.CreateModelConfig, d.UpdateModelConfig, d.ListModelConfigs, d.GetModelConfig)
+	models := NewModelConfigHandler(d.CreateModelConfig, d.UpdateModelConfig, d.ListModelConfigs, d.GetModelConfig, d.ActivateModel)
 	auth := NewAuthHandler(d.RegisterUser, d.LoginUser, d.GetProfile)
 
 	api := r.Group("/api")
@@ -155,6 +156,7 @@ func NewRouter(d Deps) *gin.Engine {
 		secured.POST("/model-configs", models.Create)
 		secured.GET("/model-configs/:id", models.Get)
 		secured.PUT("/model-configs/:id", models.Update)
+		secured.POST("/model-configs/:id/activate", models.Activate)
 	}
 
 	return r

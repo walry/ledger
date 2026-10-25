@@ -87,15 +87,16 @@ func (e *OpenAIEmbedder) Embed(ctx context.Context, texts []string) ([]knowledge
 		return nil, fmt.Errorf("embedding/openai: read response: %w", err)
 	}
 
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		// 带上请求地址与响应片段：base URL 少了版本前缀时这里通常只有 404，
+		// 不打印目标地址很难判断该补哪一段路径。
+		return nil, fmt.Errorf("embedding/openai: http %d %s: %s",
+			resp.StatusCode, httpReq.URL.String(), truncate(string(data), 200))
+	}
+
 	var parsed embeddingsResponse
 	if err := json.Unmarshal(data, &parsed); err != nil {
-		if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-			return nil, fmt.Errorf("embedding/openai: http %d", resp.StatusCode)
-		}
 		return nil, fmt.Errorf("embedding/openai: decode response: %w", err)
-	}
-	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return nil, fmt.Errorf("embedding/openai: http %d: %s", resp.StatusCode, errorMessage(parsed))
 	}
 	if parsed.Error != nil {
 		return nil, fmt.Errorf("embedding/openai: %s", parsed.Error.Message)
@@ -124,9 +125,12 @@ func (e *OpenAIEmbedder) Dimension() int { return e.dimension }
 // Model 返回模型名。
 func (e *OpenAIEmbedder) Model() string { return e.model }
 
-func errorMessage(resp embeddingsResponse) string {
-	if resp.Error != nil && resp.Error.Message != "" {
-		return resp.Error.Message
+// truncate 截断响应体，避免把整页 HTML 错误页写进日志。
+func truncate(s string, limit int) string {
+	s = strings.TrimSpace(s)
+	r := []rune(s)
+	if len(r) <= limit {
+		return s
 	}
-	return "unknown error"
+	return string(r[:limit]) + "..."
 }

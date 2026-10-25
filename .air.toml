@@ -1,0 +1,27 @@
+# air 热重载配置（本地开发用，scripts/dev.sh 会读取本文件）。
+# 只监听 Go 源码；构建产物与日志放在 .dev/（已在 .gitignore 中忽略）。
+root = "."
+tmp_dir = ".dev/air"
+
+[build]
+  cmd = "go build -o ./.dev/bin/api ./cmd/api"
+  entrypoint = ["./.dev/bin/api"]
+  include_ext = ["go"]
+  exclude_dir = [".dev", ".git", ".idea", "deploy", "frontend", "dist", "node_modules", "testdata"]
+  # 测试文件不影响二进制，改它们不触发重启。
+  exclude_regex = ["_test.go"]
+  delay = 500
+  log = ".dev/air/build-errors.log"
+  stop_on_error = true
+  send_interrupt = true
+  kill_delay = "500ms"
+
+[log]
+  time = true
+
+[misc]
+  clean_on_exit = true
+
+[screen]
+  clear_on_rebuild = false
+  keep_scroll = true

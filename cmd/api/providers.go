@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	stdlog "log"
 	"log/slog"
 	nethttp "net/http"
 	"os"
@@ -13,6 +14,7 @@ import (
 	"go.uber.org/dig"
 	"gorm.io/driver/postgres"
 	"gorm.io/gorm"
+	gormlogger "gorm.io/gorm/logger"
 
 	agentapp "github.com/walry/ledger/internal/application/agent"
 	analysisapp "github.com/walry/ledger/internal/application/analysis"
@@ -58,6 +60,7 @@ import (
 	persistencereport "github.com/walry/ledger/internal/infrastructure/persistence/report"
 	persistencetool "github.com/walry/ledger/internal/infrastructure/persistence/tool"
 	persistenceuser "github.com/walry/ledger/internal/infrastructure/persistence/user"
+	"github.com/walry/ledger/internal/infrastructure/rerank"
 	"github.com/walry/ledger/internal/infrastructure/toolhandler"
 	"github.com/walry/ledger/internal/infrastructure/vectorstore"
 	httpiface "github.com/walry/ledger/internal/interfaces/http"
@@ -122,7 +125,11 @@ func registerProviders(c *dig.Container, logger *slog.Logger, ctx context.Contex
 		provideChunker,
 		provideLLMFactory,
 		provideClientFactory,
+		provideChatResolver,
+		provideEmbeddingDimension,
+		provideEmbeddingResolver,
 		provideEmbedder,
+		provideEmbeddingInfo,
 		provideVectorStore,
 		provideRetriever,
 		provideReranker,
@@ -198,6 +205,7 @@ func registerProviders(c *dig.Container, logger *slog.Logger, ctx context.Contex
 		// 模型配置用例
 		modelconfigapp.NewCreateModelConfigUseCase,
 		modelconfigapp.NewUpdateModelConfigUseCase,
+		modelconfigapp.NewActivateModelConfigUseCase,
 		modelconfigapp.NewListModelConfigsUseCase,
 		modelconfigapp.NewGetModelConfigUseCase,
 
@@ -235,12 +243,27 @@ func provideDB(cfg *config.Config, logger *slog.Logger) (*gorm.DB, error) {
 	if cfg.DatabaseDSN == "" {
 		return nil, errors.New("DATABASE_DSN is required (postgres dsn)")
 	}
-	db, err := gorm.Open(postgres.Open(cfg.DatabaseDSN), &gorm.Config{})
+	// 队列 worker 每 2s 空轮询一次，默认 logger 会把 ErrRecordNotFound 当作错误
+	// 连 SQL 一起打印，日志量远大于业务日志。这里忽略 record not found，
+	// 只保留慢查询与真正的错误，避免淹没排查信息。
+	gormLogger := gormlogger.New(
+		stdlog.New(os.Stdout, "", stdlog.LstdFlags),
+		gormlogger.Config{
+			SlowThreshold:             500 * time.Millisecond,
+			LogLevel:                  gormlogger.Warn,
+			IgnoreRecordNotFoundError: true,
+			Colorful:                  false,
+		},
+	)
+	db, err := gorm.Open(postgres.Open(cfg.DatabaseDSN), &gorm.Config{Logger: gormLogger})
 	if err != nil {
 		return nil, err
 	}
 	if cfg.AutoMigrate {
 		if err := persistence.AutoMigrate(db); err != nil {
+			return nil, err
+		}
+		if err := persistence.BackfillModelConfigUsage(db); err != nil {
 			return nil, err
 		}
 		if err := persistence.BackfillLegacyOwner(db); err != nil {
@@ -296,31 +319,9 @@ func provideUserRepository(r *persistenceuser.Repository) userdomain.Repository 
 
 func provideParser() reportservice.Parser { return parser.NewDefaultParser() }
 
-func provideExtractor(
-	cfg *config.Config,
-	factory modelconfigdomain.ClientFactory,
-	modelConfigs modelconfigdomain.Repository,
-	logger *slog.Logger,
-) reportservice.Extractor {
-	resolver := func(ctx context.Context) (modelconfigdomain.ClientPort, string, error) {
-		if client, model := defaultModelClient(factory, cfg); client != nil {
-			return client, model, nil
-		}
-		if _, err := ddd.RequireOwner(ctx); err != nil {
-			return nil, "", err
-		}
-		configs, _, err := modelConfigs.List(ctx, 0, 1)
-		if err != nil || len(configs) == 0 {
-			return nil, "", err
-		}
-		client, err := factory.Create(configs[0])
-		if err != nil {
-			return nil, "", err
-		}
-		return client, configs[0].Model(), nil
-	}
-	llm := extractor.NewLLMExtractorWithResolver(resolver, logger)
-	return extractor.NewCompositeExtractor(extractor.NewRuleExtractor(), llm, logger)
+func provideExtractor(chat *llm.ChatResolver, logger *slog.Logger) reportservice.Extractor {
+	llmExtractor := extractor.NewLLMExtractorWithResolver(chat.Resolve, logger)
+	return extractor.NewCompositeExtractor(extractor.NewRuleExtractor(), llmExtractor, logger)
 }
 
 func provideFileLoader(files httpiface.FileStore) reportapp.FileLoader { return files }
@@ -331,12 +332,22 @@ func provideLLMFactory() *llm.ClientFactory { return llm.NewClientFactory() }
 
 func provideClientFactory(factory *llm.ClientFactory) modelconfigdomain.ClientFactory { return factory }
 
-func provideEmbedder(cfg *config.Config) knowledgesvc.Embedder {
-	model := cfg.EmbeddingModel
-	if model == "" {
-		model = "text-embedding-3-small"
-	}
-	return embedding.NewOpenAIEmbedder(cfg.OpenAIBaseURL, cfg.OpenAIAPIKey, model, cfg.EmbeddingDimension)
+func provideChatResolver(factory *llm.ClientFactory, repo modelconfigdomain.Repository) *llm.ChatResolver {
+	return llm.NewChatResolver(repo, factory)
+}
+
+func provideEmbeddingDimension(cfg *config.Config) modelconfigapp.EmbeddingDimension {
+	return modelconfigapp.EmbeddingDimension(cfg.VectorDimension)
+}
+
+func provideEmbeddingResolver(repo modelconfigdomain.Repository, cfg *config.Config) *embedding.Resolver {
+	return embedding.NewResolver(repo, cfg.VectorDimension)
+}
+
+func provideEmbedder(resolver *embedding.Resolver) knowledgesvc.Embedder { return resolver }
+
+func provideEmbeddingInfo(resolver *embedding.Resolver) knowledgeapp.EmbeddingInfoProvider {
+	return resolver
 }
 
 func provideVectorStore(
@@ -355,7 +366,9 @@ func provideVectorStore(
 
 func provideRetriever(store *vectorstore.PgVectorStore) knowledgesvc.Retriever { return store }
 
-func provideReranker() knowledgesvc.Reranker { return vectorstore.NewPassthroughReranker() }
+func provideReranker(repo modelconfigdomain.Repository) knowledgesvc.Reranker {
+	return rerank.NewResolver(repo)
+}
 
 func provideToolRegistry(cfg *config.Config) *toolhandler.Registry {
 	registry := toolhandler.NewRegistry()
@@ -398,18 +411,9 @@ func provideAgentFactory(ids idgen.Generator, clk clock.Clock) *agentdomain.Fact
 	return agentdomain.NewFactory(ids, clk)
 }
 
-func provideCompressor(
-	cfg *config.Config,
-	logger *slog.Logger,
-	factory modelconfigdomain.ClientFactory,
-) *convsrv.ContextCompressor {
-	compressor := convsrv.NewContextCompressor(convsrv.TruncationStrategy{}, 20)
-	if client, model := defaultModelClient(factory, cfg); client != nil {
-		summarizer := convsrv.NewSummarizingStrategy(client, model)
-		return convsrv.NewContextCompressor(convsrv.NewSlidingWindowSummaryStrategy(summarizer), 20)
-	}
-	logger.Warn("no default LLM configured; context compression falls back to truncation only")
-	return compressor
+func provideCompressor(chat *llm.ChatResolver) *convsrv.ContextCompressor {
+	summarizer := convsrv.NewSummarizingStrategy(llm.NewResolvingClient(chat), "")
+	return convsrv.NewContextCompressor(convsrv.NewSlidingWindowSummaryStrategy(summarizer), 20)
 }
 
 func provideRAG(
@@ -439,14 +443,14 @@ func provideIndexReportUseCase(
 	ids idgen.Generator,
 	clk clock.Clock,
 	cfg *config.Config,
+	embeddingInfo knowledgeapp.EmbeddingInfoProvider,
 ) *knowledgeapp.IndexReportUseCase {
 	return knowledgeapp.NewIndexReportUseCase(
 		reports, statements, docs, kbs, add, reindex, ids, clk,
 		knowledgeapp.ReportIndexConfig{
-			DefaultKBID:    cfg.DefaultKBID,
-			DefaultKBName:  cfg.DefaultKBName,
-			EmbeddingModel: cfg.EmbeddingModel,
-			Dimension:      cfg.EmbeddingDimension,
+			DefaultKBID:   cfg.DefaultKBID,
+			DefaultKBName: cfg.DefaultKBName,
+			EmbeddingInfo: embeddingInfo,
 		},
 	)
 }
@@ -551,13 +555,11 @@ type seedMarker struct{}
 func provideSeed(
 	ctx context.Context,
 	logger *slog.Logger,
-	cfg *config.Config,
-	modelConfigs modelconfigdomain.Repository,
 	tools tooldomain.Repository,
 	ids idgen.Generator,
 	clk clock.Clock,
 ) *seedMarker {
-	seed(ctx, logger, cfg, modelConfigs, tools, ids, clk)
+	seed(ctx, logger, tools, ids, clk)
 	return &seedMarker{}
 }
 
@@ -632,6 +634,7 @@ type routerDepsParams struct {
 	UpdateModelConfig *modelconfigapp.UpdateModelConfigUseCase
 	ListModelConfigs  *modelconfigapp.ListModelConfigsUseCase
 	GetModelConfig    *modelconfigapp.GetModelConfigUseCase
+	ActivateModel     *modelconfigapp.ActivateModelConfigUseCase
 
 	RegisterUser *userapp.RegisterUserUseCase
 	LoginUser    *userapp.LoginUserUseCase
@@ -681,6 +684,7 @@ func provideRouterDeps(p routerDepsParams) httpiface.Deps {
 		UpdateModelConfig:   p.UpdateModelConfig,
 		ListModelConfigs:    p.ListModelConfigs,
 		GetModelConfig:      p.GetModelConfig,
+		ActivateModel:       p.ActivateModel,
 		RegisterUser:        p.RegisterUser,
 		LoginUser:           p.LoginUser,
 		GetProfile:          p.GetProfile,
@@ -738,70 +742,14 @@ func (a *application) Run() error {
 	return a.server.Shutdown(shutdownCtx)
 }
 
-// defaultModelClient 依据配置构造一个默认模型客户端（用于上下文摘要等辅助调用）。
-func defaultModelClient(factory modelconfigdomain.ClientFactory, cfg *config.Config) (modelconfigdomain.ClientPort, string) {
-	if cfg.DefaultModel == "" {
-		return nil, ""
-	}
-	provider := modelconfigdomain.ProviderType(cfg.DefaultProvider)
-	baseURL, apiKey := cfg.OpenAIBaseURL, cfg.OpenAIAPIKey
-	switch provider {
-	case modelconfigdomain.ProviderAnthropic:
-		baseURL, apiKey = cfg.AnthropicBaseURL, cfg.AnthropicAPIKey
-	case modelconfigdomain.ProviderOpenAI, modelconfigdomain.ProviderOpenAICompatible:
-	default:
-		provider = modelconfigdomain.ProviderOpenAI
-	}
-	if apiKey == "" {
-		return nil, ""
-	}
-	tmp, err := modelconfigdomain.NewModelConfig(
-		modelconfigdomain.NewModelConfigId("__bootstrap__"),
-		"",
-		"bootstrap", provider, baseURL, apiKey, cfg.DefaultModel,
-		modelconfigdomain.DefaultParameters(), time.Now(),
-	)
-	if err != nil {
-		return nil, ""
-	}
-	client, err := factory.Create(tmp)
-	if err != nil {
-		return nil, ""
-	}
-	return client, cfg.DefaultModel
-}
-
-// seed 首次启动时写入默认模型配置与内置工具（已存在则跳过）。
+// seed 首次启动时写入内置工具（已存在则跳过）。
 func seed(
 	ctx context.Context,
 	logger *slog.Logger,
-	cfg *config.Config,
-	modelConfigRepo modelconfigdomain.Repository,
 	toolRepo tooldomain.Repository,
 	ids idgen.Generator,
 	clk clock.Clock,
 ) {
-	if _, total, err := modelConfigRepo.List(ctx, 0, 1); err == nil && total == 0 && cfg.DefaultModel != "" {
-		provider := modelconfigdomain.ProviderType(cfg.DefaultProvider)
-		baseURL, apiKey := cfg.OpenAIBaseURL, cfg.OpenAIAPIKey
-		if provider == modelconfigdomain.ProviderAnthropic {
-			baseURL, apiKey = cfg.AnthropicBaseURL, cfg.AnthropicAPIKey
-		}
-		if apiKey != "" {
-			mc, err := modelconfigdomain.NewModelConfig(
-				modelconfigdomain.NewModelConfigId(ids.New()),
-				"",
-				"默认模型", provider, baseURL, apiKey, cfg.DefaultModel,
-				modelconfigdomain.DefaultParameters(), clk.Now(),
-			)
-			if err == nil && modelConfigRepo.Save(ctx, mc) == nil {
-				logger.Info("seeded default model config", "model", cfg.DefaultModel)
-			}
-		} else {
-			logger.Warn("DEFAULT_MODEL set but no API key provided; skipping model config seed")
-		}
-	}
-
 	if _, total, err := toolRepo.List(ctx, 0, 1); err == nil && total == 0 {
 		for _, spec := range builtinToolSpecs() {
 			t, err := tooldomain.NewTool(

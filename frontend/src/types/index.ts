@@ -557,11 +557,17 @@ export interface ModelParameters {
 export interface ModelConfig {
   ConfigID: string
   Name: string
+  /** 用途：chat / embedding / rerank */
+  Usage: string
   Provider: string
   BaseURL: string
   Model: string
+  /** embedding 维度；其他用途为 0 */
+  Dimension: number
   Parameters: ModelParameters
   Enabled: boolean
+  /** 当前用户该用途下生效的配置 */
+  Active: boolean
   /** 系统默认配置：所有用户可见但不可修改 */
   System: boolean
   CreatedAt: string
@@ -571,21 +577,27 @@ export interface ModelConfig {
 export interface ListModelConfigsResult {
   Configs: ModelConfig[]
   Total: number
+  /** 向量表维度，供 embedding 配置填写维度时参考 */
+  VectorDimension: number
 }
 
 export interface CreateModelConfigPayload {
   name: string
+  usage: string
   provider: string
   baseUrl?: string
   apiKey?: string
   model: string
+  dimension?: number
   parameters?: ModelParameters
 }
 
 export interface UpdateModelConfigPayload {
+  usage?: string
   baseUrl?: string
   apiKey?: string
   model: string
+  dimension?: number
   parameters?: ModelParameters
 }
 

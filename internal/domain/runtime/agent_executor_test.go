@@ -139,7 +139,15 @@ func (r *memModelRepo) FindByID(_ context.Context, id modelconfigdomain.ModelCon
 	}
 	return c, nil
 }
-func (r *memModelRepo) List(context.Context, int, int) ([]*modelconfigdomain.ModelConfig, int64, error) {
+func (r *memModelRepo) FindActive(_ context.Context, usage modelconfigdomain.Usage) (*modelconfigdomain.ModelConfig, error) {
+	for _, c := range r.m {
+		if c.Usage() == usage && c.Active() {
+			return c, nil
+		}
+	}
+	return nil, modelconfigdomain.ErrNoActive
+}
+func (r *memModelRepo) List(context.Context, modelconfigdomain.Usage, int, int) ([]*modelconfigdomain.ModelConfig, int64, error) {
 	return nil, 0, nil
 }
 func (r *memModelRepo) Delete(context.Context, modelconfigdomain.ModelConfigId) error { return nil }
@@ -188,13 +196,13 @@ func (c *scriptedClient) Invoke(_ context.Context, _ modelconfigdomain.Request) 
 			ToolCalls: []modelconfigdomain.ToolCall{
 				{ID: "call-1", Name: "calculator", Arguments: `{"expression":"6*7"}`},
 			},
-			Usage: modelconfigdomain.Usage{PromptTokens: 10, CompletionTokens: 5, TotalTokens: 15},
+			Usage: modelconfigdomain.TokenUsage{PromptTokens: 10, CompletionTokens: 5, TotalTokens: 15},
 		}, nil
 	}
 	return modelconfigdomain.Response{
 		Content:      "营业收入为 42 万元。",
 		FinishReason: "stop",
-		Usage:        modelconfigdomain.Usage{PromptTokens: 20, CompletionTokens: 8, TotalTokens: 28},
+		Usage:        modelconfigdomain.TokenUsage{PromptTokens: 20, CompletionTokens: 8, TotalTokens: 28},
 	}, nil
 }
 
@@ -213,7 +221,7 @@ func (c *scriptedClient) Stream(ctx context.Context, _ modelconfigdomain.Request
 		for _, d := range []string{"营业收入", "为 42", " 万元。"} {
 			ch <- modelconfigdomain.Chunk{Delta: d}
 		}
-		ch <- modelconfigdomain.Chunk{Done: true, Usage: &modelconfigdomain.Usage{TotalTokens: 30}}
+		ch <- modelconfigdomain.Chunk{Done: true, Usage: &modelconfigdomain.TokenUsage{TotalTokens: 30}}
 	}()
 	return ch, nil
 }
@@ -258,8 +266,9 @@ func newFixture(t *testing.T, streaming bool) *fixture {
 
 	// 模型配置
 	mc, err := modelconfigdomain.NewModelConfig(
-		modelconfigdomain.NewModelConfigId("mc-1"), ddd.OwnerID("user-1"), "test", modelconfigdomain.ProviderOpenAI,
-		"http://localhost", "key", "gpt-test", modelconfigdomain.DefaultParameters(), now)
+		modelconfigdomain.NewModelConfigId("mc-1"), ddd.OwnerID("user-1"), "test",
+		modelconfigdomain.UsageChat, modelconfigdomain.ProviderOpenAI,
+		"http://localhost", "key", "gpt-test", 0, modelconfigdomain.DefaultParameters(), now)
 	if err != nil {
 		t.Fatalf("model config: %v", err)
 	}

@@ -13,12 +13,16 @@ import (
 	"github.com/walry/ledger/pkg/idgen"
 )
 
+// EmbeddingInfoProvider 提供当前用户生效的 embedding 模型信息。
+type EmbeddingInfoProvider interface {
+	ActiveEmbedding(ctx context.Context) (model string, dimension int, err error)
+}
+
 // ReportIndexConfig 控制报告向量化使用的默认知识库。
 type ReportIndexConfig struct {
-	DefaultKBID    string
-	DefaultKBName  string
-	EmbeddingModel string
-	Dimension      int
+	DefaultKBID   string
+	DefaultKBName string
+	EmbeddingInfo EmbeddingInfoProvider
 }
 
 // IndexReportUseCase 将已解析的报告按章节写入默认知识库。
@@ -48,9 +52,6 @@ func NewIndexReportUseCase(
 ) *IndexReportUseCase {
 	if cfg.DefaultKBName == "" {
 		cfg.DefaultKBName = "财务报告知识库"
-	}
-	if cfg.EmbeddingModel == "" {
-		cfg.EmbeddingModel = "text-embedding-3-small"
 	}
 	return &IndexReportUseCase{
 		reports: reports, statements: statements, docs: docs, kbs: kbs,
@@ -150,13 +151,20 @@ func (uc *IndexReportUseCase) resolveKnowledgeBase(ctx context.Context) (knowled
 			return kb.ID(), nil
 		}
 	}
+	embeddingModel, dimension := "", 0
+	if uc.cfg.EmbeddingInfo != nil {
+		embeddingModel, dimension, err = uc.cfg.EmbeddingInfo.ActiveEmbedding(ctx)
+		if err != nil {
+			return "", fmt.Errorf("knowledge: resolve embedding config: %w", err)
+		}
+	}
 	kb, err := knowledgedomain.NewKnowledgeBase(
 		knowledgedomain.KnowledgeBaseId("kb-report-"+owner.String()),
 		owner,
 		uc.cfg.DefaultKBName,
 		"财务报告自动建立的知识库",
-		uc.cfg.EmbeddingModel,
-		uc.cfg.Dimension,
+		embeddingModel,
+		dimension,
 		uc.clk.Now(),
 	)
 	if err != nil {

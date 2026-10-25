@@ -30,9 +30,18 @@ func (r *Repository) Save(ctx context.Context, m *domain.ModelConfig) error {
 	if owner, ok := ddd.OwnerFrom(ctx); ok && m.OwnerID() != owner {
 		return errors.New("modelconfig: owner mismatch")
 	}
-	return r.db.WithContext(ctx).
-		Clauses(clause.OnConflict{UpdateAll: true}).
-		Create(modelConfigToRow(m)).Error
+	row := modelConfigToRow(m)
+	return r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		// 同一用户同一用途只允许一条生效配置。
+		if m.Active() {
+			if err := tx.Model(&ModelConfigRow{}).
+				Where("user_id = ? AND usage = ? AND id <> ?", m.OwnerID().String(), string(m.Usage()), m.ID().String()).
+				Update("is_active", false).Error; err != nil {
+				return err
+			}
+		}
+		return tx.Clauses(clause.OnConflict{UpdateAll: true}).Create(row).Error
+	})
 }
 
 // FindByID loads a config visible to the current user (own or system default).
@@ -56,15 +65,41 @@ func (r *Repository) FindByID(ctx context.Context, id domain.ModelConfigId) (*do
 	return modelConfigFromRow(&row), nil
 }
 
+// FindActive loads the active config for a usage visible to the current user.
+// 用户自己的生效配置优先，其次回退到系统默认配置。
+func (r *Repository) FindActive(ctx context.Context, usage domain.Usage) (*domain.ModelConfig, error) {
+	owner, scoped := ddd.OwnerFrom(ctx)
+	q := r.db.WithContext(ctx).
+		Where("usage = ? AND is_active = ? AND enabled = ?", string(usage), true, true)
+	if scoped {
+		q = q.Where("(user_id = ? OR user_id = '')", owner.String()).
+			Order(gorm.Expr("CASE WHEN user_id = ? THEN 0 ELSE 1 END", owner.String()))
+	} else {
+		q = q.Where("user_id = ''")
+	}
+	var row ModelConfigRow
+	err := q.First(&row).Error
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return nil, domain.ErrNoActive
+	}
+	if err != nil {
+		return nil, err
+	}
+	return modelConfigFromRow(&row), nil
+}
+
 // List returns configs plus the total count.
 // 无用户上下文时（装配层播种）统计系统默认配置。
-func (r *Repository) List(ctx context.Context, offset, limit int) ([]*domain.ModelConfig, int64, error) {
+func (r *Repository) List(ctx context.Context, usage domain.Usage, offset, limit int) ([]*domain.ModelConfig, int64, error) {
 	owner, scoped := ddd.OwnerFrom(ctx)
 	scope := r.db.WithContext(ctx).Model(&ModelConfigRow{})
 	if scoped {
 		scope = scope.Where("user_id = ? OR user_id = ''", owner.String())
 	} else {
 		scope = scope.Where("user_id = ''")
+	}
+	if usage != "" {
+		scope = scope.Where("usage = ?", string(usage))
 	}
 
 	var total int64

@@ -216,7 +216,7 @@ func (c *OpenAIClient) Invoke(ctx context.Context, req modelconfig.Request) (mod
 	out := modelconfig.Response{
 		Content:      choice.Message.Content,
 		FinishReason: choice.FinishReason,
-		Usage: modelconfig.Usage{
+		Usage: modelconfig.TokenUsage{
 			PromptTokens:     parsed.Usage.PromptTokens,
 			CompletionTokens: parsed.Usage.CompletionTokens,
 			TotalTokens:      parsed.Usage.TotalTokens,
@@ -260,7 +260,7 @@ func (c *OpenAIClient) Stream(ctx context.Context, req modelconfig.Request) (<-c
 		defer resp.Body.Close()
 
 		acc := newToolCallAccumulator()
-		var usage *modelconfig.Usage
+		var usage *modelconfig.TokenUsage
 
 		scanErr := scanSSE(ctx, resp.Body, func(data []byte) error {
 			var ev openAIStreamChunk
@@ -282,7 +282,7 @@ func (c *OpenAIClient) Stream(ctx context.Context, req modelconfig.Request) (<-c
 				}
 			}
 			if ev.Usage != nil {
-				usage = &modelconfig.Usage{
+				usage = &modelconfig.TokenUsage{
 					PromptTokens:     ev.Usage.PromptTokens,
 					CompletionTokens: ev.Usage.CompletionTokens,
 					TotalTokens:      ev.Usage.TotalTokens,

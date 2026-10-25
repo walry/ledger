@@ -47,6 +47,9 @@ func (uc *CreateDraftUseCase) Execute(ctx context.Context, cmd CreateDraftComman
 		}
 		return CreateDraftResult{}, fmt.Errorf("agent: load model config: %w", err)
 	}
+	if mc.Usage() != modelconfigdomain.UsageChat {
+		return CreateDraftResult{}, fmt.Errorf("agent: model config %s is not a chat config", cmd.ModelConfigID)
+	}
 	ref, err := agentdomain.NewModelConfigRef(mc.ID(), mc.Model(), mc.Provider())
 	if err != nil {
 		return CreateDraftResult{}, fmt.Errorf("agent: build model ref: %w", err)

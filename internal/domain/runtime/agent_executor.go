@@ -61,7 +61,7 @@ type RunResult struct {
 	TurnID    conversation.TurnId
 	Answer    string
 	Steps     int
-	Usage     modelconfig.Usage
+	Usage     modelconfig.TokenUsage
 	Retrieved []knowledgesvc.RetrievedChunk
 }
 
@@ -89,7 +89,7 @@ type StreamEvent struct {
 	ToolName   string
 	ToolResult string
 	Answer     string
-	Usage      modelconfig.Usage
+	Usage      modelconfig.TokenUsage
 	Err        error
 }
 
@@ -118,7 +118,7 @@ func (e *AgentExecutor) Run(ctx context.Context, in RunInput) (RunResult, error)
 	}
 
 	maxSteps := a.Context().MaxSteps()
-	var usage modelconfig.Usage
+	var usage modelconfig.TokenUsage
 	answer := ""
 	modelCalls := 0
 	for step := 0; step < maxSteps; step++ {
@@ -186,7 +186,7 @@ func (e *AgentExecutor) Stream(ctx context.Context, in RunInput) (<-chan StreamE
 		}
 
 		maxSteps := a.Context().MaxSteps()
-		var usage modelconfig.Usage
+		var usage modelconfig.TokenUsage
 		finalAnswer := ""
 		for step := 0; step < maxSteps; step++ {
 			stream, serr := client.Stream(ctx, req)
@@ -470,8 +470,8 @@ func mergeToolCall(calls []modelconfig.ToolCall, delta modelconfig.ToolCall) []m
 	return append(calls, delta)
 }
 
-func addUsage(a, b modelconfig.Usage) modelconfig.Usage {
-	return modelconfig.Usage{
+func addUsage(a, b modelconfig.TokenUsage) modelconfig.TokenUsage {
+	return modelconfig.TokenUsage{
 		PromptTokens:     a.PromptTokens + b.PromptTokens,
 		CompletionTokens: a.CompletionTokens + b.CompletionTokens,
 		TotalTokens:      a.TotalTokens + b.TotalTokens,

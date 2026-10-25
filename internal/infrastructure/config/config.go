@@ -12,18 +12,10 @@ import (
 type Config struct {
 	HTTPAddr              string
 	DatabaseDSN           string
-	OpenAIAPIKey          string
-	OpenAIBaseURL         string
-	AnthropicAPIKey       string
-	AnthropicBaseURL      string
-	EmbeddingModel        string
-	EmbeddingDimension    int
 	VectorDimension       int
 	WebSearchEndpoint     string
 	WebSearchAPIKey       string
 	SQLDSN                string
-	DefaultModel          string
-	DefaultProvider       string
 	DefaultKBID           string
 	DefaultKBName         string
 	AnalysisWorkers       int
@@ -38,23 +30,15 @@ type Config struct {
 // Load 读取环境变量并填充默认值。
 func Load() *Config {
 	return &Config{
-		HTTPAddr:         getString("HTTP_ADDR", ":8080"),
-		DatabaseDSN:      getString("DATABASE_DSN", ""),
-		OpenAIAPIKey:     getString("OPENAI_API_KEY", ""),
-		OpenAIBaseURL:    getString("OPENAI_BASE_URL", "https://api.openai.com/v1"),
-		AnthropicAPIKey:  getString("ANTHROPIC_API_KEY", ""),
-		AnthropicBaseURL: getString("ANTHROPIC_BASE_URL", "https://api.anthropic.com"),
+		HTTPAddr:    getString("HTTP_ADDR", ":8080"),
+		DatabaseDSN: getString("DATABASE_DSN", ""),
 
-		EmbeddingModel:     getString("EMBEDDING_MODEL", ""),
-		EmbeddingDimension: getInt("EMBEDDING_DIMENSION", 1536),
-		VectorDimension:    getInt("VECTOR_DIMENSION", 1536),
+		VectorDimension: getInt("VECTOR_DIMENSION", 1536),
 
 		WebSearchEndpoint: getString("WEB_SEARCH_ENDPOINT", ""),
 		WebSearchAPIKey:   getString("WEB_SEARCH_API_KEY", ""),
 		SQLDSN:            getString("SQL_DSN", ""),
 
-		DefaultModel:          getString("DEFAULT_MODEL", ""),
-		DefaultProvider:       getString("DEFAULT_PROVIDER", "openai"),
 		DefaultKBID:           getString("DEFAULT_KB_ID", ""),
 		DefaultKBName:         getString("DEFAULT_KB_NAME", "财务报告知识库"),
 		AnalysisWorkers:       getInt("ANALYSIS_WORKERS", 2),
