@@ -22,12 +22,16 @@ const (
 )
 
 // Document 是文档聚合根，持有切片实体。
+//
+// content 是文档的原文（切片前的完整文本），用于预览与追溯。
+// 历史文档可能为空，查询时可按切片顺序回退拼接。
 type Document struct {
 	id            DocumentId
 	ownerID       ddd.OwnerID
 	kbID          KnowledgeBaseId
 	source        SourceRef
 	title         string
+	content       string
 	chunks        []*Chunk
 	status        DocumentStatus
 	failureReason string
@@ -37,7 +41,7 @@ type Document struct {
 }
 
 // NewDocument 创建文档。
-func NewDocument(id DocumentId, ownerID ddd.OwnerID, kbID KnowledgeBaseId, source SourceRef, title string, now time.Time) (*Document, error) {
+func NewDocument(id DocumentId, ownerID ddd.OwnerID, kbID KnowledgeBaseId, source SourceRef, title, content string, now time.Time) (*Document, error) {
 	if id.IsZero() {
 		return nil, errors.New("knowledge: document id is required")
 	}
@@ -60,6 +64,7 @@ func NewDocument(id DocumentId, ownerID ddd.OwnerID, kbID KnowledgeBaseId, sourc
 		kbID:      kbID,
 		source:    source,
 		title:     title,
+		content:   strings.TrimSpace(content),
 		chunks:    make([]*Chunk, 0),
 		status:    DocPending,
 		createdAt: now,
@@ -69,7 +74,7 @@ func NewDocument(id DocumentId, ownerID ddd.OwnerID, kbID KnowledgeBaseId, sourc
 
 // RehydrateDocument 从持久化状态重建文档。
 func RehydrateDocument(
-	id DocumentId, ownerID ddd.OwnerID, kbID KnowledgeBaseId, source SourceRef, title string,
+	id DocumentId, ownerID ddd.OwnerID, kbID KnowledgeBaseId, source SourceRef, title, content string,
 	chunks []*Chunk, status DocumentStatus, failureReason string,
 	createdAt, updatedAt time.Time,
 ) *Document {
@@ -77,7 +82,7 @@ func RehydrateDocument(
 		chunks = make([]*Chunk, 0)
 	}
 	return &Document{
-		id: id, ownerID: ownerID, kbID: kbID, source: source, title: title, chunks: chunks,
+		id: id, ownerID: ownerID, kbID: kbID, source: source, title: title, content: content, chunks: chunks,
 		status: status, failureReason: failureReason, createdAt: createdAt, updatedAt: updatedAt,
 	}
 }
@@ -96,6 +101,14 @@ func (d *Document) Source() SourceRef { return d.source }
 
 // Title 返回标题。
 func (d *Document) Title() string { return d.title }
+
+// Content 返回文档原文（切片前的完整文本）。
+func (d *Document) Content() string { return d.content }
+
+// SetContent 更新文档原文（重建索引更换正文时使用）。
+func (d *Document) SetContent(content string) {
+	d.content = strings.TrimSpace(content)
+}
 
 // Chunks 返回切片列表。
 func (d *Document) Chunks() []*Chunk { return d.chunks }

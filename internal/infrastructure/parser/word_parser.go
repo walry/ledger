@@ -36,8 +36,10 @@ func (p *WordParser) Parse(ctx context.Context, in reportservice.ParseInput) (re
 	if err := ctx.Err(); err != nil {
 		return report.ParsedDocument{}, err
 	}
+	progress := in.Progress
 	zr, err := zip.NewReader(bytes.NewReader(in.Data), int64(len(in.Data)))
 	if err != nil {
+		progress.Fail(report.TraceStageParse, "docx 不是有效的压缩包", err, reportservice.Field("filename", in.Filename))
 		return report.ParsedDocument{}, err
 	}
 	var doc *zip.File
@@ -48,7 +50,9 @@ func (p *WordParser) Parse(ctx context.Context, in reportservice.ParseInput) (re
 		}
 	}
 	if doc == nil {
-		return report.ParsedDocument{}, fmt.Errorf("parser: word/document.xml not found")
+		err := fmt.Errorf("parser: word/document.xml not found")
+		progress.Fail(report.TraceStageParse, "docx 内缺少 word/document.xml", err)
+		return report.ParsedDocument{}, err
 	}
 	rc, err := doc.Open()
 	if err != nil {
@@ -56,8 +60,13 @@ func (p *WordParser) Parse(ctx context.Context, in reportservice.ParseInput) (re
 	}
 	defer func() { _ = rc.Close() }()
 
+	// docx 是一次性 XML 流，没有自然分片可报；只报开始，
+	// 完成由 parse 用例的「解析文档完成」收尾。
+	progress.Info(report.TraceStageParse, "开始解析 docx 正文",
+		reportservice.Field("bytes", len(in.Data)))
 	blocks, err := extractDocxBlocks(ctx, rc)
 	if err != nil {
+		progress.Fail(report.TraceStageParse, "docx 正文 XML 解析失败", err)
 		return report.ParsedDocument{}, err
 	}
 

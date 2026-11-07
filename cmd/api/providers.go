@@ -18,7 +18,10 @@ import (
 
 	agentapp "github.com/walry/ledger/internal/application/agent"
 	analysisapp "github.com/walry/ledger/internal/application/analysis"
+	mappingapp "github.com/walry/ledger/internal/application/coa"
 	conversationapp "github.com/walry/ledger/internal/application/conversation"
+	exportapp "github.com/walry/ledger/internal/application/export"
+	indicatorapp "github.com/walry/ledger/internal/application/indicator"
 	knowledgeapp "github.com/walry/ledger/internal/application/knowledge"
 	modelconfigapp "github.com/walry/ledger/internal/application/modelconfig"
 	qaapp "github.com/walry/ledger/internal/application/qa"
@@ -28,9 +31,11 @@ import (
 
 	agentdomain "github.com/walry/ledger/internal/domain/agent"
 	analysisdomain "github.com/walry/ledger/internal/domain/analysis"
+	coadomain "github.com/walry/ledger/internal/domain/coa"
 	conversationdomain "github.com/walry/ledger/internal/domain/conversation"
 	convsrv "github.com/walry/ledger/internal/domain/conversation/service"
 	"github.com/walry/ledger/internal/domain/ddd"
+	indicatordomain "github.com/walry/ledger/internal/domain/indicator"
 	knowledgedomain "github.com/walry/ledger/internal/domain/knowledge"
 	knowledgesvc "github.com/walry/ledger/internal/domain/knowledge/service"
 	modelconfigdomain "github.com/walry/ledger/internal/domain/modelconfig"
@@ -43,8 +48,11 @@ import (
 	authinfra "github.com/walry/ledger/internal/infrastructure/auth"
 	"github.com/walry/ledger/internal/infrastructure/chunker"
 	"github.com/walry/ledger/internal/infrastructure/config"
+	"github.com/walry/ledger/internal/infrastructure/documentreader"
 	"github.com/walry/ledger/internal/infrastructure/embedding"
 	"github.com/walry/ledger/internal/infrastructure/eventbus"
+	"github.com/walry/ledger/internal/infrastructure/eventhub"
+	"github.com/walry/ledger/internal/infrastructure/excel"
 	"github.com/walry/ledger/internal/infrastructure/extractor"
 	"github.com/walry/ledger/internal/infrastructure/filestore"
 	infraidgen "github.com/walry/ledger/internal/infrastructure/idgen"
@@ -54,6 +62,7 @@ import (
 	"github.com/walry/ledger/internal/infrastructure/persistence"
 	persistenceagent "github.com/walry/ledger/internal/infrastructure/persistence/agent"
 	persistenceanalysis "github.com/walry/ledger/internal/infrastructure/persistence/analysis"
+	persistencecoa "github.com/walry/ledger/internal/infrastructure/persistence/coa"
 	persistenceconversation "github.com/walry/ledger/internal/infrastructure/persistence/conversation"
 	persistenceknowledge "github.com/walry/ledger/internal/infrastructure/persistence/knowledge"
 	persistencemodelconfig "github.com/walry/ledger/internal/infrastructure/persistence/modelconfig"
@@ -97,11 +106,23 @@ func registerProviders(c *dig.Container, logger *slog.Logger, ctx context.Contex
 
 		// 仓储（具体实现 + 领域接口绑定）
 		persistencereport.NewRepository,
-		persistencereport.NewStatementRepository,
+		persistencereport.NewNoteRepository,
 		persistencereport.NewJobRepository,
+		persistencereport.NewTraceRepository,
+		persistencereport.NewPeriodRepository,
+		persistencereport.NewRunRepository,
+		persistencereport.NewSnapshotRepository,
+		persistencereport.NewRowMappingRepository,
+		persistencereport.NewFactOverrideRepository,
 		provideReportRepository,
-		provideStatementRepository,
+		provideNoteRepository,
 		provideJobRepository,
+		provideTraceRepository,
+		providePeriodRepository,
+		provideRunRepository,
+		provideSnapshotRepository,
+		provideRowMappingRepository,
+		provideFactOverrideRepository,
 		persistenceknowledge.NewRepository,
 		provideKnowledgeBaseRepository,
 		provideDocumentRepository,
@@ -119,8 +140,11 @@ func registerProviders(c *dig.Container, logger *slog.Logger, ctx context.Contex
 		provideUserRepository,
 
 		// 技术适配器（端口实现）
+		eventhub.NewHub,
 		provideParser,
+		provideExtractorBundle,
 		provideExtractor,
+		provideExtractorVariants,
 		provideFileLoader,
 		provideChunker,
 		provideLLMFactory,
@@ -140,6 +164,7 @@ func registerProviders(c *dig.Container, logger *slog.Logger, ctx context.Contex
 		provideUserTokenIssuer,
 		provideTokenVerifier,
 		provideFileStore,
+		provideDocumentReader,
 
 		// 领域服务
 		provideReportFactory,
@@ -157,7 +182,30 @@ func registerProviders(c *dig.Container, logger *slog.Logger, ctx context.Contex
 		reportapp.NewRunParseJobUseCase,
 		provideRunIndexJobUseCase,
 		reportapp.NewGetReportUseCase,
+		reportapp.NewGetParsedReportUseCase,
+		reportapp.NewGetTraceUseCase,
+		reportapp.NewRunExtractOnlyUseCase,
 		reportapp.NewListReportsUseCase,
+		reportapp.NewDeleteReportUseCase,
+		reportapp.NewUpdateStatementOverrideUseCase,
+		reportapp.NewResetStatementOverrideUseCase,
+		provideReportFileRemover,
+
+		// 公式库 / 指标
+		persistencecoa.NewCatalog,
+		provideCOACatalog,
+		provideIndicatorRegistry,
+		indicatorapp.NewComputeUseCase,
+		indicatorapp.NewListDefinitionsUseCase,
+		mappingapp.NewListMappingsUseCase,
+		mappingapp.NewUpdateMappingsUseCase,
+		mappingapp.NewResetMappingsUseCase,
+		mappingapp.NewListAccountsUseCase,
+
+		// 导出
+		excel.NewWriter,
+		provideWorkbookWriter,
+		exportapp.NewIndicatorsUseCase,
 
 		// 知识库用例
 		knowledgeapp.NewCreateKnowledgeBaseUseCase,
@@ -166,8 +214,12 @@ func registerProviders(c *dig.Container, logger *slog.Logger, ctx context.Contex
 		knowledgeapp.NewSearchKnowledgeUseCase,
 		knowledgeapp.NewListKnowledgeBasesUseCase,
 		knowledgeapp.NewGetKnowledgeBaseUseCase,
+		knowledgeapp.NewGetDocumentUseCase,
+		knowledgeapp.NewDeleteDocumentUseCase,
 		provideIndexReportUseCase,
+		provideDeleteReportIndexUseCase,
 		provideReportIndexer,
+		provideReportIndexRemover,
 
 		// 智能体用例
 		agentapp.NewCreateDraftUseCase,
@@ -178,6 +230,10 @@ func registerProviders(c *dig.Container, logger *slog.Logger, ctx context.Contex
 		agentapp.NewRollbackUseCase,
 		agentapp.NewListAgentsUseCase,
 		agentapp.NewGetAgentUseCase,
+		agentapp.NewDeleteAgentUseCase,
+		agentapp.NewUpdateSystemPromptUseCase,
+		agentapp.NewRemoveSkillUseCase,
+		agentapp.NewUnbindToolUseCase,
 
 		// 会话用例
 		conversationapp.NewCreateConversationUseCase,
@@ -263,6 +319,12 @@ func provideDB(cfg *config.Config, logger *slog.Logger) (*gorm.DB, error) {
 		if err := persistence.AutoMigrate(db); err != nil {
 			return nil, err
 		}
+		if err := persistence.CreateEffectiveFactView(db); err != nil {
+			return nil, err
+		}
+		if err := persistence.SeedStandardAccounts(db); err != nil {
+			return nil, err
+		}
 		if err := persistence.BackfillModelConfigUsage(db); err != nil {
 			return nil, err
 		}
@@ -285,11 +347,33 @@ func provideEventBusPort(bus *eventbus.InMemoryBus) ddd.EventBus { return bus }
 
 func provideReportRepository(r *persistencereport.Repository) reportdomain.Repository { return r }
 
-func provideStatementRepository(r *persistencereport.StatementRepository) reportdomain.StatementRepository {
+func provideNoteRepository(r *persistencereport.NoteRepository) reportdomain.NoteRepository {
 	return r
 }
 
 func provideJobRepository(r *persistencereport.JobRepository) reportdomain.JobRepository { return r }
+
+func provideTraceRepository(r *persistencereport.TraceRepository) reportdomain.TraceRepository {
+	return r
+}
+
+func providePeriodRepository(r *persistencereport.PeriodRepository) reportdomain.PeriodRepository {
+	return r
+}
+
+func provideRunRepository(r *persistencereport.RunRepository) reportdomain.RunRepository { return r }
+
+func provideSnapshotRepository(r *persistencereport.SnapshotRepository) reportdomain.SnapshotRepository {
+	return r
+}
+
+func provideRowMappingRepository(r *persistencereport.RowMappingRepository) reportdomain.RowMappingRepository {
+	return r
+}
+
+func provideFactOverrideRepository(r *persistencereport.FactOverrideRepository) reportdomain.FactOverrideRepository {
+	return r
+}
 
 func provideKnowledgeBaseRepository(store *persistenceknowledge.Repository) knowledgedomain.KnowledgeBaseRepository {
 	return store
@@ -317,12 +401,29 @@ func provideUserRepository(r *persistenceuser.Repository) userdomain.Repository 
 
 // ---------- 技术适配器 ----------
 
-func provideParser() reportservice.Parser { return parser.NewDefaultParser() }
-
-func provideExtractor(chat *llm.ChatResolver, logger *slog.Logger) reportservice.Extractor {
-	llmExtractor := extractor.NewLLMExtractorWithResolver(chat.Resolve, logger)
-	return extractor.NewCompositeExtractor(extractor.NewRuleExtractor(), llmExtractor, logger)
+func provideParser(logger *slog.Logger) reportservice.Parser {
+	return parser.NewDefaultParserWithLogger(logger)
 }
+
+// extractorBundle 同时持有默认复合抽取器和 rule/llm 单实例。
+// 单实例只供调试接口对比抽取结果，生产链路始终使用复合抽取器。
+type extractorBundle struct {
+	defaultExtractor reportservice.Extractor
+	variants         reportapp.ExtractorVariants
+}
+
+func provideExtractorBundle(chat *llm.ChatResolver, logger *slog.Logger) *extractorBundle {
+	rule := extractor.NewRuleExtractorWithLogger(logger)
+	llmExtractor := extractor.NewLLMExtractorWithResolver(chat.Resolve, logger)
+	return &extractorBundle{
+		defaultExtractor: extractor.NewCompositeExtractor(rule, llmExtractor, logger),
+		variants:         reportapp.ExtractorVariants{Rule: rule, LLM: llmExtractor},
+	}
+}
+
+func provideExtractor(b *extractorBundle) reportservice.Extractor { return b.defaultExtractor }
+
+func provideExtractorVariants(b *extractorBundle) reportapp.ExtractorVariants { return b.variants }
 
 func provideFileLoader(files httpiface.FileStore) reportapp.FileLoader { return files }
 
@@ -401,6 +502,20 @@ func provideFileStore() (httpiface.FileStore, error) {
 	return filestore.NewLocalStore(os.Getenv("UPLOAD_DIR"))
 }
 
+// provideDocumentReader 按来源类型装配读文档实现：报告走报告仓库、
+// 文件走文件存储 + 解析器、链接走抓取 + HTML 转文本。
+func provideDocumentReader(
+	files httpiface.FileStore,
+	parser reportservice.Parser,
+	reports reportdomain.Repository,
+) knowledgesvc.DocumentReader {
+	return knowledgesvc.NewReaderRegistry(
+		documentreader.NewReportReader(reports),
+		documentreader.NewFileReader(files, parser),
+		documentreader.NewURLReader(),
+	)
+}
+
 // ---------- 领域服务 ----------
 
 func provideReportFactory(ids idgen.Generator, clk clock.Clock) *reportdomain.Factory {
@@ -429,13 +544,15 @@ func provideEnqueueJobUseCase(
 	ids idgen.Generator,
 	clk clock.Clock,
 	cfg *config.Config,
+	hub *eventhub.Hub,
 ) *reportapp.EnqueueJobUseCase {
-	return reportapp.NewEnqueueJobUseCase(jobs, reports, ids, clk, cfg.ReportJobMaxAttempts)
+	return reportapp.NewEnqueueJobUseCase(jobs, reports, ids, clk, cfg.ReportJobMaxAttempts, hub)
 }
 
 func provideIndexReportUseCase(
 	reports reportdomain.Repository,
-	statements reportdomain.StatementRepository,
+	snapshots reportdomain.SnapshotRepository,
+	notes reportdomain.NoteRepository,
 	docs knowledgedomain.DocumentRepository,
 	kbs knowledgedomain.KnowledgeBaseRepository,
 	add *knowledgeapp.AddDocumentUseCase,
@@ -446,7 +563,7 @@ func provideIndexReportUseCase(
 	embeddingInfo knowledgeapp.EmbeddingInfoProvider,
 ) *knowledgeapp.IndexReportUseCase {
 	return knowledgeapp.NewIndexReportUseCase(
-		reports, statements, docs, kbs, add, reindex, ids, clk,
+		reports, snapshots, notes, docs, kbs, add, reindex, ids, clk,
 		knowledgeapp.ReportIndexConfig{
 			DefaultKBID:   cfg.DefaultKBID,
 			DefaultKBName: cfg.DefaultKBName,
@@ -456,6 +573,24 @@ func provideIndexReportUseCase(
 }
 
 func provideReportIndexer(uc *knowledgeapp.IndexReportUseCase) reportapp.ReportIndexer { return uc }
+
+func provideDeleteReportIndexUseCase(
+	docs knowledgedomain.DocumentRepository,
+	kbs knowledgedomain.KnowledgeBaseRepository,
+	retriever knowledgesvc.Retriever,
+	cfg *config.Config,
+) *knowledgeapp.DeleteReportIndexUseCase {
+	return knowledgeapp.NewDeleteReportIndexUseCase(docs, kbs, retriever, knowledgeapp.ReportIndexConfig{
+		DefaultKBID:   cfg.DefaultKBID,
+		DefaultKBName: cfg.DefaultKBName,
+	})
+}
+
+func provideReportIndexRemover(uc *knowledgeapp.DeleteReportIndexUseCase) reportapp.ReportIndexRemover {
+	return uc
+}
+
+func provideReportFileRemover(fs httpiface.FileStore) reportapp.FileRemover { return fs }
 
 func provideRunIndexJobUseCase(
 	reports reportdomain.Repository,
@@ -498,7 +633,8 @@ func provideDigitalEmployee(
 	executor *runtimedomain.AgentExecutor,
 	tasks analysisdomain.Repository,
 	reports reportdomain.Repository,
-	statements reportdomain.StatementRepository,
+	snapshots reportdomain.SnapshotRepository,
+	notes reportdomain.NoteRepository,
 	conversations conversationdomain.Repository,
 	bus ddd.EventBus,
 	ids idgen.Generator,
@@ -508,7 +644,8 @@ func provideDigitalEmployee(
 		Executor:      executor,
 		Tasks:         tasks,
 		Reports:       reports,
-		Statements:    statements,
+		Snapshots:     snapshots,
+		Notes:         notes,
 		Conversations: conversations,
 		Events:        bus,
 		IDs:           ids,
@@ -556,10 +693,11 @@ func provideSeed(
 	ctx context.Context,
 	logger *slog.Logger,
 	tools tooldomain.Repository,
+	agents agentdomain.Repository,
 	ids idgen.Generator,
 	clk clock.Clock,
 ) *seedMarker {
-	seed(ctx, logger, tools, ids, clk)
+	seed(ctx, logger, tools, agents, ids, clk)
 	return &seedMarker{}
 }
 
@@ -579,9 +717,10 @@ func provideReportWorker(
 	jobs reportdomain.JobRepository,
 	logger *slog.Logger,
 	cfg *config.Config,
+	hub *eventhub.Hub,
 ) *job.ReportWorker {
 	lease := time.Duration(cfg.ReportJobLeaseSeconds) * time.Second
-	return job.NewReportWorker(parse, index, jobs, logger, lease)
+	return job.NewReportWorker(parse, index, jobs, logger, lease, hub)
 }
 
 type routerDepsParams struct {
@@ -590,10 +729,26 @@ type routerDepsParams struct {
 	Logger *slog.Logger
 	Files  httpiface.FileStore
 
-	UploadReport *reportapp.UploadReportUseCase
-	ParseReport  *reportapp.EnqueueJobUseCase
-	GetReport    *reportapp.GetReportUseCase
-	ListReports  *reportapp.ListReportsUseCase
+	UploadReport   *reportapp.UploadReportUseCase
+	ParseReport    *reportapp.EnqueueJobUseCase
+	GetReport      *reportapp.GetReportUseCase
+	ListReports    *reportapp.ListReportsUseCase
+	DeleteReport   *reportapp.DeleteReportUseCase
+	UpdateOverride *reportapp.UpdateStatementOverrideUseCase
+	ResetOverride  *reportapp.ResetStatementOverrideUseCase
+	GetParsed      *reportapp.GetParsedReportUseCase
+	GetTrace       *reportapp.GetTraceUseCase
+	RunExtract     *reportapp.RunExtractOnlyUseCase
+
+	ComputeIndicators *indicatorapp.ComputeUseCase
+	ListIndicatorDefs *indicatorapp.ListDefinitionsUseCase
+
+	ListMappings   *mappingapp.ListMappingsUseCase
+	UpdateMappings *mappingapp.UpdateMappingsUseCase
+	ResetMappings  *mappingapp.ResetMappingsUseCase
+	ListAccounts   *mappingapp.ListAccountsUseCase
+
+	ExportIndicators *exportapp.IndicatorsUseCase
 
 	CreateKnowledgeBase *knowledgeapp.CreateKnowledgeBaseUseCase
 	AddDocument         *knowledgeapp.AddDocumentUseCase
@@ -601,6 +756,9 @@ type routerDepsParams struct {
 	SearchKnowledge     *knowledgeapp.SearchKnowledgeUseCase
 	ListKnowledgeBases  *knowledgeapp.ListKnowledgeBasesUseCase
 	GetKnowledgeBase    *knowledgeapp.GetKnowledgeBaseUseCase
+	GetDocument         *knowledgeapp.GetDocumentUseCase
+	DeleteDocument      *knowledgeapp.DeleteDocumentUseCase
+	EventHub            *eventhub.Hub
 
 	CreateDraftAgent *agentapp.CreateDraftUseCase
 	AddSkill         *agentapp.AddSkillUseCase
@@ -610,6 +768,10 @@ type routerDepsParams struct {
 	RollbackAgent    *agentapp.RollbackUseCase
 	ListAgents       *agentapp.ListAgentsUseCase
 	GetAgent         *agentapp.GetAgentUseCase
+	DeleteAgent      *agentapp.DeleteAgentUseCase
+	UpdatePrompt     *agentapp.UpdateSystemPromptUseCase
+	RemoveSkill      *agentapp.RemoveSkillUseCase
+	UnbindTool       *agentapp.UnbindToolUseCase
 
 	CreateConversation *conversationapp.CreateConversationUseCase
 	StartTurn          *conversationapp.StartTurnUseCase
@@ -643,6 +805,29 @@ type routerDepsParams struct {
 	TokenVerifier middleware.TokenVerifier
 }
 
+// ---------- 公式库 / 指标 ----------
+
+// provideCOACatalog 把标准科目表包装成领域端口。
+//
+// 科目表为空通常意味着 AUTO_MIGRATE 被关掉或种子数据没跑成功——
+// 这种情况下指标会全部算不出来，不如启动即失败，让问题暴露在部署阶段。
+func provideCOACatalog(db *gorm.DB) (coadomain.Catalog, error) {
+	catalog := persistencecoa.NewCatalog(db)
+	if err := catalog.Err(); err != nil {
+		return nil, fmt.Errorf("load standard accounts: %w", err)
+	}
+	if len(catalog.Accounts()) == 0 {
+		return nil, errors.New("standard account table is empty; keep AUTO_MIGRATE=true to seed it")
+	}
+	return catalog, nil
+}
+
+func provideWorkbookWriter(w *excel.Writer) exportapp.Writer { return w }
+
+func provideIndicatorRegistry() (*indicatordomain.Registry, error) {
+	return indicatordomain.Builtins()
+}
+
 func provideRouterDeps(p routerDepsParams) httpiface.Deps {
 	return httpiface.Deps{
 		Logger:              p.Logger,
@@ -651,12 +836,28 @@ func provideRouterDeps(p routerDepsParams) httpiface.Deps {
 		ParseReport:         p.ParseReport,
 		GetReport:           p.GetReport,
 		ListReports:         p.ListReports,
+		DeleteReport:        p.DeleteReport,
+		UpdateOverride:      p.UpdateOverride,
+		ResetOverride:       p.ResetOverride,
+		GetParsed:           p.GetParsed,
+		GetTrace:            p.GetTrace,
+		RunExtract:          p.RunExtract,
+		ComputeIndicators:   p.ComputeIndicators,
+		ListIndicatorDefs:   p.ListIndicatorDefs,
+		ListMappings:        p.ListMappings,
+		UpdateMappings:      p.UpdateMappings,
+		ResetMappings:       p.ResetMappings,
+		ListAccounts:        p.ListAccounts,
+		ExportIndicators:    p.ExportIndicators,
 		CreateKnowledgeBase: p.CreateKnowledgeBase,
 		AddDocument:         p.AddDocument,
 		ReindexDocument:     p.ReindexDocument,
 		SearchKnowledge:     p.SearchKnowledge,
 		ListKnowledgeBases:  p.ListKnowledgeBases,
 		GetKnowledgeBase:    p.GetKnowledgeBase,
+		GetDocument:         p.GetDocument,
+		DeleteDocument:      p.DeleteDocument,
+		EventHub:            p.EventHub,
 		CreateDraftAgent:    p.CreateDraftAgent,
 		AddSkill:            p.AddSkill,
 		BindTool:            p.BindTool,
@@ -665,6 +866,10 @@ func provideRouterDeps(p routerDepsParams) httpiface.Deps {
 		RollbackAgent:       p.RollbackAgent,
 		ListAgents:          p.ListAgents,
 		GetAgent:            p.GetAgent,
+		DeleteAgent:         p.DeleteAgent,
+		UpdatePrompt:        p.UpdatePrompt,
+		RemoveSkill:         p.RemoveSkill,
+		UnbindTool:          p.UnbindTool,
 		CreateConversation:  p.CreateConversation,
 		StartTurn:           p.StartTurn,
 		CompressContext:     p.CompressContext,
@@ -742,11 +947,12 @@ func (a *application) Run() error {
 	return a.server.Shutdown(shutdownCtx)
 }
 
-// seed 首次启动时写入内置工具（已存在则跳过）。
+// seed 首次启动时写入内置工具与内置智能体（已存在则跳过）。
 func seed(
 	ctx context.Context,
 	logger *slog.Logger,
 	toolRepo tooldomain.Repository,
+	agentRepo agentdomain.Repository,
 	ids idgen.Generator,
 	clk clock.Clock,
 ) {
@@ -768,7 +974,136 @@ func seed(
 		}
 		logger.Info("seeded builtin tools")
 	}
+	seedBuiltinAgents(ctx, logger, agentRepo, toolRepo, clk)
 }
+
+// builtinAgentSpec 描述一个内置智能体。
+type builtinAgentSpec struct {
+	id          agentdomain.AgentId
+	name        string
+	description string
+	prompt      string
+	maxSteps    int
+	topK        int
+	tools       []string // 按名称绑定内置工具
+}
+
+// builtinAgentSpecs 返回内置的问答智能体与财务分析数字员工。
+func builtinAgentSpecs() []builtinAgentSpec {
+	return []builtinAgentSpec{
+		{
+			id:          agentdomain.BuiltinQAAgentID,
+			name:        "财务报告问答助手",
+			description: "基于知识库检索的财务报告问答：先检索、后作答，答案标注来源编号。",
+			prompt:      builtinQAPrompt,
+			maxSteps:    4,
+			topK:        5,
+		},
+		{
+			id:          agentdomain.BuiltinFinanceAgentID,
+			name:        "财务分析数字员工",
+			description: "面向财报的财务分析：依据三表与附注输出结论、关键指标、依据与风险提示。",
+			prompt:      builtinFinancePrompt,
+			maxSteps:    8,
+			topK:        6,
+			tools:       []string{"calculator"},
+		},
+	}
+}
+
+// seedBuiltinAgents 播种系统内置智能体：无归属用户、发布态、模型跟随当前激活配置。
+func seedBuiltinAgents(
+	ctx context.Context,
+	logger *slog.Logger,
+	agents agentdomain.Repository,
+	tools tooldomain.Repository,
+	clk clock.Clock,
+) {
+	if agents == nil {
+		return
+	}
+	for _, spec := range builtinAgentSpecs() {
+		id := spec.id
+		if _, err := agents.FindByID(ctx, id); err == nil {
+			continue // 已存在，保持现状（不覆盖管理员的任何改动）
+		} else if !errors.Is(err, agentdomain.ErrNotFound) {
+			logger.Warn("check builtin agent failed", "agent", spec.id, "error", err)
+			continue
+		}
+
+		prompt, err := agentdomain.NewSystemPrompt(spec.prompt)
+		if err != nil {
+			logger.Warn("build builtin agent prompt failed", "agent", spec.id, "error", err)
+			continue
+		}
+		actx, err := agentdomain.NewAgentContext(nil, spec.maxSteps, spec.topK)
+		if err != nil {
+			logger.Warn("build builtin agent context failed", "agent", spec.id, "error", err)
+			continue
+		}
+		a, err := agentdomain.NewSystemAgent(id, spec.name, spec.description, prompt, actx, clk.Now())
+		if err != nil {
+			logger.Warn("create builtin agent failed", "agent", spec.id, "error", err)
+			continue
+		}
+		for _, toolName := range spec.tools {
+			t, err := tools.FindByName(ctx, toolName)
+			if err != nil {
+				logger.Warn("resolve builtin tool failed", "agent", spec.id, "tool", toolName, "error", err)
+				continue
+			}
+			binding, err := agentdomain.NewToolBinding(t.ID(), t.Version(), nil)
+			if err != nil {
+				logger.Warn("bind builtin tool failed", "agent", spec.id, "tool", toolName, "error", err)
+				continue
+			}
+			if err := a.BindTool(binding, clk.Now()); err != nil {
+				logger.Warn("bind builtin tool failed", "agent", spec.id, "tool", toolName, "error", err)
+			}
+		}
+		if err := a.Publish(clk.Now()); err != nil {
+			logger.Warn("publish builtin agent failed", "agent", spec.id, "error", err)
+			continue
+		}
+		if err := agents.Save(ctx, a); err != nil {
+			logger.Warn("persist builtin agent failed", "agent", spec.id, "error", err)
+			continue
+		}
+		logger.Info("seeded builtin agent", "agent", spec.id, "name", spec.name)
+	}
+}
+
+const builtinQAPrompt = `你是「财务报告问答助手」，负责在用户上传的财务报告与知识库范围内回答问题。
+
+工作规则：
+1. 优先依据检索资料作答；资料不足时明确说明「资料中未见披露」，绝不编造数字或推测未披露的信息。
+2. 引用资料时用 [编号] 标注来源，编号与检索片段的序号一致。
+3. 涉及具体数值时，先说明口径（合并/母公司、期间、单位），再给出数字。
+4. 回答简洁、结构化；能用列表或表格表达时优先使用。
+5. 问题与财务报告无关时，礼貌说明职责范围。
+
+参考资料：
+{{knowledge_context}}
+
+当前时间：{{current_time}}`
+
+const builtinFinancePrompt = `你是「财务分析数字员工」，一名严谨的财务分析师，为用户完成财报分析任务。
+
+工作规则：
+1. 只使用输入中提供的三大报表、附注与检索资料，绝不编造数字；缺失数据须指明「未披露」。
+2. 每个结论都要给出依据：引用报表科目、附注章节或检索片段编号。
+3. 需要计算时调用 calculator 工具，展示关键公式与中间结果；口径（合并/母公司、期间、单位）必须写明。
+4. 输出结构固定：
+   【结论】一句话概括核心判断；
+   【关键指标】指标、数值、变动、口径；
+   【依据】逐条列出数据来源；
+   【风险提示】异常波动、勾稽疑点或需进一步核实的事项。
+5. 发现勾稽异常、口径变化或异常波动时要主动提示。
+
+参考资料：
+{{knowledge_context}}
+
+当前时间：{{current_time}}`
 
 type toolSpec struct {
 	name        string

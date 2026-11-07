@@ -11,9 +11,133 @@ export interface StreamToolResult extends StreamToolCall {
   result: string
 }
 
+/** 后端推送的报告处理事件 */
+export interface ReportEvent {
+  type: string
+  reportId?: string
+  jobId?: string
+  jobKind?: string
+  status?: string
+  error?: string
+}
+
+export interface ReportEventHandlers {
+  onOpen?: () => void
+  onEvent?: (e: ReportEvent) => void
+  onError?: (msg: string) => void
+}
+
+export interface ReportEventController {
+  close: () => void
+}
+
+/**
+ * 订阅报告处理事件（SSE），用于替代列表/详情页的定时轮询。
+ *
+ * 与 askStream 一样用 fetch 手工解析：EventSource 无法携带 Authorization 头。
+ * 连接意外断开时自动重连（3 秒），调用 close() 后彻底停止。
+ */
+export function subscribeReportEvents(handlers: ReportEventHandlers): ReportEventController {
+  let closed = false
+  let controller: AbortController | null = null
+  let retryTimer: number | undefined
+
+  const scheduleRetry = () => {
+    if (closed || retryTimer) return
+    retryTimer = window.setTimeout(() => {
+      retryTimer = undefined
+      void connect()
+    }, 3000)
+  }
+
+  async function connect(): Promise<void> {
+    if (closed) return
+    controller = new AbortController()
+    const headers: Record<string, string> = { Accept: 'text/event-stream' }
+    const token = getToken()
+    if (token) headers.Authorization = `Bearer ${token}`
+
+    try {
+      const response = await fetch(`${baseURL}/report-events`, {
+        method: 'GET',
+        headers,
+        signal: controller.signal,
+      })
+      if (!response.ok || !response.body) {
+        handlers.onError?.(`事件流连接失败：HTTP ${response.status}`)
+        scheduleRetry()
+        return
+      }
+      handlers.onOpen?.()
+
+      const reader = response.body.getReader()
+      const decoder = new TextDecoder()
+      let buffer = ''
+      for (;;) {
+        const { done, value } = await reader.read()
+        if (done) break
+        buffer += decoder.decode(value, { stream: true })
+        let sep = buffer.indexOf('\n\n')
+        while (sep >= 0) {
+          const frame = buffer.slice(0, sep)
+          buffer = buffer.slice(sep + 2)
+          dispatchReportFrame(frame, handlers)
+          sep = buffer.indexOf('\n\n')
+        }
+      }
+      // 服务端关闭连接，重连
+      if (!closed) scheduleRetry()
+    } catch (e) {
+      if (closed || isAbort(e)) return
+      handlers.onError?.(errorText(e))
+      scheduleRetry()
+    }
+  }
+
+  void connect()
+
+  return {
+    close: () => {
+      closed = true
+      if (retryTimer) {
+        window.clearTimeout(retryTimer)
+        retryTimer = undefined
+      }
+      controller?.abort()
+    },
+  }
+}
+
+/** 解析一帧报告事件，心跳注释（: 开头）忽略。 */
+function dispatchReportFrame(frame: string, handlers: ReportEventHandlers): void {
+  let event = 'message'
+  const dataLines: string[] = []
+  for (const line of frame.split('\n')) {
+    if (line.startsWith(':')) return // 心跳
+    if (line.startsWith('event:')) {
+      event = line.slice(6).trim()
+    } else if (line.startsWith('data:')) {
+      dataLines.push(line.slice(5).replace(/^ /, ''))
+    }
+  }
+  if (event !== 'report') return
+  const payload = safeParse<ReportEvent>(dataLines.join('\n'))
+  if (payload) handlers.onEvent?.(payload)
+}
+
+export interface StreamSource {
+  index: number
+  kbId: string
+  documentId: string
+  content: string
+  score: number
+  metadata?: Record<string, string>
+}
+
 export interface StreamDone {
   answer: string
   usage?: TokenUsage
+  sources?: StreamSource[]
 }
 
 export interface StreamHandlers {
@@ -135,7 +259,7 @@ function dispatch(frame: string, handlers: StreamHandlers): boolean {
         return true
       }
       const payload = safeParse<StreamDone>(data)
-      handlers.onDone?.({ answer: payload?.answer ?? '', usage: payload?.usage })
+      handlers.onDone?.({ answer: payload?.answer ?? '', usage: payload?.usage, sources: payload?.sources ?? [] })
       return true
     }
     default:

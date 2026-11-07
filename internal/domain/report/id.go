@@ -48,6 +48,18 @@ func (id NoteId) String() string { return string(id) }
 // IsZero 判断标识是否为空。
 func (id NoteId) IsZero() bool { return id == "" }
 
+// RunId 是一次解析产物（ParseRun）的标识。
+type RunId string
+
+// NewRunId 由原始字符串构造标识。
+func NewRunId(v string) RunId { return RunId(v) }
+
+// String 返回字符串形式。
+func (id RunId) String() string { return string(id) }
+
+// IsZero 判断标识是否为空。
+func (id RunId) IsZero() bool { return id == "" }
+
 // JobId 是报告处理任务的标识。
 type JobId string
 

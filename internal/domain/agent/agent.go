@@ -67,6 +67,44 @@ func NewAgent(id AgentId, ownerID ddd.OwnerID, name, description string, prompt 
 	return a, nil
 }
 
+// NewSystemAgent 创建系统内置智能体（草稿态）。
+//
+// 与用户智能体的区别：
+//   - 归属用户为空（系统级），对所有用户可见、只读；
+//   - 不绑定具体模型配置，执行时按「当前用户激活的对话模型」解析，
+//     这样内置智能体无需在播种时依赖某个用户私有的模型配置。
+func NewSystemAgent(id AgentId, name, description string, prompt SystemPrompt, ctx AgentContext, now time.Time) (*Agent, error) {
+	if id.IsZero() {
+		return nil, errors.New("agent: id is required")
+	}
+	name = strings.TrimSpace(name)
+	if name == "" {
+		return nil, errors.New("agent: name is required")
+	}
+	if strings.TrimSpace(prompt.Template()) == "" {
+		return nil, errors.New("agent: system prompt is required")
+	}
+	a := &Agent{
+		id:           id,
+		ownerID:      "",
+		name:         name,
+		description:  description,
+		status:       StatusDraft,
+		systemPrompt: prompt,
+		skills:       make([]SkillBinding, 0),
+		tools:        make([]ToolBinding, 0),
+		context:      ctx,
+		version:      1,
+		createdAt:    now,
+		updatedAt:    now,
+	}
+	a.record(AgentCreated{AgentID: id, Name: name, Version: 1, Occurred: now})
+	return a, nil
+}
+
+// IsSystem 判断是否为系统内置智能体。
+func (a *Agent) IsSystem() bool { return a.ownerID.IsZero() }
+
 // RehydrateAgent 从持久化状态重建智能体。
 func RehydrateAgent(
 	id AgentId, ownerID ddd.OwnerID, name, description string, status Status, prompt SystemPrompt, modelRef ModelConfigRef,

@@ -149,7 +149,9 @@ func (r *DocumentRepository) Save(ctx context.Context, d *domain.Document) error
 		for _, c := range chunks {
 			rows = append(rows, *chunkToRow(root.ID, c))
 		}
-		return tx.Create(&rows).Error
+		// 大文档可能产生上万个切片，一次性 INSERT 会超过 PostgreSQL
+		// 65535 个参数的扩展协议上限，因此分批写入。
+		return tx.CreateInBatches(&rows, 500).Error
 	})
 }
 

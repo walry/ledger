@@ -7,6 +7,7 @@ import (
 
 	"github.com/walry/ledger/internal/domain/ddd"
 	reportdomain "github.com/walry/ledger/internal/domain/report"
+	"github.com/walry/ledger/internal/infrastructure/eventhub"
 	"github.com/walry/ledger/pkg/clock"
 	"github.com/walry/ledger/pkg/idgen"
 )
@@ -23,14 +24,22 @@ type EnqueueJobUseCase struct {
 	ids         idgen.Generator
 	clk         clock.Clock
 	maxAttempts int
+	hub         *eventhub.Hub
 }
 
-// NewEnqueueJobUseCase 创建任务入队用例。
-func NewEnqueueJobUseCase(jobs reportdomain.JobRepository, reports reportdomain.Repository, ids idgen.Generator, clk clock.Clock, maxAttempts int) *EnqueueJobUseCase {
+// NewEnqueueJobUseCase 创建任务入队用例。hub 可为 nil（不推送事件）。
+func NewEnqueueJobUseCase(
+	jobs reportdomain.JobRepository,
+	reports reportdomain.Repository,
+	ids idgen.Generator,
+	clk clock.Clock,
+	maxAttempts int,
+	hub *eventhub.Hub,
+) *EnqueueJobUseCase {
 	if maxAttempts <= 0 {
 		maxAttempts = 3
 	}
-	return &EnqueueJobUseCase{jobs: jobs, reports: reports, ids: ids, clk: clk, maxAttempts: maxAttempts}
+	return &EnqueueJobUseCase{jobs: jobs, reports: reports, ids: ids, clk: clk, maxAttempts: maxAttempts, hub: hub}
 }
 
 // EnqueueResult 是入队结果。
@@ -76,6 +85,16 @@ func (uc *EnqueueJobUseCase) enqueue(ctx context.Context, reportID string, kind 
 	saved, err := uc.jobs.Enqueue(ctx, job)
 	if err != nil {
 		return EnqueueResult{}, fmt.Errorf("report: enqueue %s job: %w", kind, err)
+	}
+	// 通知前端：有新任务入队，列表/详情需要重新取数
+	if uc.hub != nil {
+		uc.hub.Publish(owner, eventhub.Event{
+			Type:     eventhub.TypeJobQueued,
+			ReportID: reportID,
+			JobID:    saved.ID().String(),
+			JobKind:  kind.String(),
+			Status:   saved.Status().String(),
+		})
 	}
 	return EnqueueResult{JobID: saved.ID().String(), Status: saved.Status().String()}, nil
 }

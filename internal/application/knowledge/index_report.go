@@ -28,7 +28,8 @@ type ReportIndexConfig struct {
 // IndexReportUseCase 将已解析的报告按章节写入默认知识库。
 type IndexReportUseCase struct {
 	reports    reportdomain.Repository
-	statements reportdomain.StatementRepository
+	snapshots  reportdomain.SnapshotRepository
+	notes      reportdomain.NoteRepository
 	docs       knowledgedomain.DocumentRepository
 	kbs        knowledgedomain.KnowledgeBaseRepository
 	add        *AddDocumentUseCase
@@ -41,7 +42,8 @@ type IndexReportUseCase struct {
 // NewIndexReportUseCase 创建报告向量化用例。
 func NewIndexReportUseCase(
 	reports reportdomain.Repository,
-	statements reportdomain.StatementRepository,
+	snapshots reportdomain.SnapshotRepository,
+	notes reportdomain.NoteRepository,
 	docs knowledgedomain.DocumentRepository,
 	kbs knowledgedomain.KnowledgeBaseRepository,
 	add *AddDocumentUseCase,
@@ -54,7 +56,7 @@ func NewIndexReportUseCase(
 		cfg.DefaultKBName = "财务报告知识库"
 	}
 	return &IndexReportUseCase{
-		reports: reports, statements: statements, docs: docs, kbs: kbs,
+		reports: reports, snapshots: snapshots, notes: notes, docs: docs, kbs: kbs,
 		add: add, reindex: reindex, ids: ids, clk: clk, cfg: cfg,
 	}
 }
@@ -100,6 +102,7 @@ func (uc *IndexReportUseCase) Execute(ctx context.Context, reportID string) (Ind
 	if existing != nil {
 		res, err := uc.reindex.Execute(ctx, ReindexDocumentCommand{
 			DocumentID: existing.ID().String(),
+			Text:       r.RawText(),
 			Sections:   sections,
 		})
 		if err != nil {
@@ -209,13 +212,13 @@ func (uc *IndexReportUseCase) buildSections(ctx context.Context, r *reportdomain
 		}
 	}
 
-	if uc.statements != nil {
-		statements, err := uc.statements.ListByReport(ctx, r.ID())
+	if uc.snapshots != nil {
+		snapshot, err := uc.snapshots.Load(ctx, r.ID())
 		if err != nil {
-			return nil, fmt.Errorf("knowledge: load statements: %w", err)
+			return nil, fmt.Errorf("knowledge: load report snapshot: %w", err)
 		}
-		for _, stmt := range statements {
-			if stmt == nil || statementSections[stmt.Kind()] {
+		for _, stmt := range snapshot.Statements() {
+			if statementSections[stmt.Kind()] {
 				continue
 			}
 			text := statementMarkdown(stmt)
@@ -223,7 +226,7 @@ func (uc *IndexReportUseCase) buildSections(ctx context.Context, r *reportdomain
 				continue
 			}
 			sections = append(sections, SectionInput{
-				ID:    stmt.ID().String(),
+				ID:    sectionID(r.ID(), stmt.Kind(), stmt.Scope()),
 				Title: stmt.Title(),
 				Type:  "statement",
 				Order: len(sections),
@@ -236,8 +239,10 @@ func (uc *IndexReportUseCase) buildSections(ctx context.Context, r *reportdomain
 				},
 			})
 		}
+	}
 
-		notes, err := uc.statements.ListNotes(ctx, r.ID())
+	if uc.notes != nil {
+		notes, err := uc.notes.ListByReport(ctx, r.ID())
 		if err != nil {
 			return nil, fmt.Errorf("knowledge: load notes: %w", err)
 		}
@@ -291,7 +296,7 @@ func normalizeIndexTitle(s string) string {
 	return strings.ToLower(replacer.Replace(strings.TrimSpace(s)))
 }
 
-func statementMarkdown(stmt *reportdomain.Statement) string {
+func statementMarkdown(stmt *reportdomain.StatementSnapshot) string {
 	if stmt == nil {
 		return ""
 	}
@@ -301,30 +306,44 @@ func statementMarkdown(stmt *reportdomain.Statement) string {
 		fmt.Fprintf(&b, "（单位：%s）", stmt.Unit())
 	}
 	b.WriteString("\n")
-	columns := stmt.Columns()
-	if len(columns) == 0 {
-		columns = []string{"本期金额", "上期金额"}
+	// 列头用期间标签，而不是「本期/上期」：季报有三列时，
+	// 「本期」到底是本季度还是年初至今说不清，模型读到这样的表只会猜。
+	headers := make([]string, 0, len(stmt.Periods()))
+	for _, ref := range stmt.Periods() {
+		headers = append(headers, ref.Label())
+	}
+	if len(headers) == 0 {
+		headers = []string{"本期金额", "上期金额"}
 	}
 	b.WriteString("| 项目 | ")
-	b.WriteString(strings.Join(columns, " | "))
+	b.WriteString(strings.Join(headers, " | "))
 	b.WriteString(" |\n| --- |")
-	for range columns {
+	for range headers {
 		b.WriteString(" --- |")
 	}
 	b.WriteString("\n")
-	for _, item := range stmt.Items() {
-		if item == nil || item.Label() == "" {
+	for _, row := range stmt.Rows() {
+		if row == nil || row.Label() == "" {
 			continue
 		}
 		b.WriteString("| ")
-		b.WriteString(item.Label())
-		b.WriteString(" | ")
-		b.WriteString(firstNonEmptyText(item.CurrentText(), amountString(item.Current())))
-		b.WriteString(" | ")
-		b.WriteString(firstNonEmptyText(item.PriorText(), amountString(item.Prior())))
+		b.WriteString(row.Label())
+		for i := range headers {
+			b.WriteString(" | ")
+			b.WriteString(firstNonEmptyText(stmt.RawText(row, i), amountString(stmt.RawValue(row, i))))
+		}
 		b.WriteString(" |\n")
 	}
 	return b.String()
+}
+
+// sectionID 给报表段落一个稳定 id。
+//
+// 旧实现直接用 Statement 的主键，但新模型里一张表不再有独立 id——
+// 它只是某个 run 的一个切片。用「报告 + 种类 + 口径」拼出确定性 id，
+// 重复向量化时同一段落仍然落在同一个 id 上。
+func sectionID(reportID reportdomain.ReportId, kind reportdomain.StatementKind, scope reportdomain.StatementScope) string {
+	return reportID.String() + ":stmt:" + kind.String() + ":" + scope.String()
 }
 
 func firstNonEmptyText(values ...string) string {

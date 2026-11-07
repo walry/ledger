@@ -23,5 +23,10 @@ export const useAgentsStore = defineStore('agents', () => {
     return items.value
   }
 
-  return { items, loading, loaded, fetchAll }
+  /** 智能体增删后使缓存失效，下次 fetchAll 重新拉取。 */
+  function invalidate() {
+    loaded.value = false
+  }
+
+  return { items, loading, loaded, fetchAll, invalidate }
 })

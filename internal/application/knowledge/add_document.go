@@ -14,13 +14,17 @@ import (
 	"github.com/walry/ledger/pkg/idgen"
 )
 
-// AddDocumentUseCase 向知识库新增文档：切片、向量化、写入向量库并建立索引。
+// AddDocumentUseCase 向知识库新增文档：读取正文、切片、向量化、写入向量库并建立索引。
+//
+// 正文不再由调用方直接提供，而是按来源类型交给 DocumentReader 读取：
+// 报告走报告仓库、文件走文件存储 + 解析器、链接走抓取 + HTML 转文本。
 type AddDocumentUseCase struct {
 	kbs       knowledgedomain.KnowledgeBaseRepository
 	docs      knowledgedomain.DocumentRepository
 	chunker   knowledgesvc.Chunker
 	embedder  knowledgesvc.Embedder
 	retriever knowledgesvc.Retriever
+	reader    knowledgesvc.DocumentReader
 	ids       idgen.Generator
 	clk       clock.Clock
 	bus       ddd.EventBus
@@ -33,13 +37,14 @@ func NewAddDocumentUseCase(
 	chunker knowledgesvc.Chunker,
 	embedder knowledgesvc.Embedder,
 	retriever knowledgesvc.Retriever,
+	reader knowledgesvc.DocumentReader,
 	ids idgen.Generator,
 	clk clock.Clock,
 	bus ddd.EventBus,
 ) *AddDocumentUseCase {
 	return &AddDocumentUseCase{
 		kbs: kbs, docs: docs, chunker: chunker, embedder: embedder,
-		retriever: retriever, ids: ids, clk: clk, bus: bus,
+		retriever: retriever, reader: reader, ids: ids, clk: clk, bus: bus,
 	}
 }
 
@@ -60,19 +65,24 @@ func (uc *AddDocumentUseCase) Execute(ctx context.Context, cmd AddDocumentComman
 		RefID: cmd.SourceRefID,
 		Title: cmd.Title,
 	}
+	text, err := uc.resolveText(ctx, source, cmd.Text)
+	if err != nil {
+		return AddDocumentResult{}, err
+	}
 	doc, err := knowledgedomain.NewDocument(
 		knowledgedomain.DocumentId(uc.ids.New()),
 		kb.OwnerID(),
 		kbID,
 		source,
 		cmd.Title,
+		text,
 		now,
 	)
 	if err != nil {
 		return AddDocumentResult{}, fmt.Errorf("knowledge: create document: %w", err)
 	}
 
-	chunks, err := buildChunks(ctx, uc.chunker, uc.embedder, uc.ids, cmd.Text, cmd.Sections)
+	chunks, err := buildChunks(ctx, uc.chunker, uc.embedder, uc.ids, text, cmd.Sections)
 	if err != nil {
 		return AddDocumentResult{}, err
 	}
@@ -102,6 +112,22 @@ func (uc *AddDocumentUseCase) Execute(ctx context.Context, cmd AddDocumentComman
 		return AddDocumentResult{}, fmt.Errorf("knowledge: publish events: %w", err)
 	}
 	return AddDocumentResult{DocumentID: doc.ID().String(), ChunkCount: len(doc.Chunks())}, nil
+}
+
+// resolveText 确定文档正文：调用方已持有原文时（如报告索引）直接使用，
+// 否则按来源类型读取——HTTP 新增文档走的就是这条路径。
+func (uc *AddDocumentUseCase) resolveText(ctx context.Context, source knowledgedomain.SourceRef, text string) (string, error) {
+	if trimmed := strings.TrimSpace(text); trimmed != "" {
+		return trimmed, nil
+	}
+	if uc.reader == nil {
+		return "", errors.New("knowledge: document reader is not configured")
+	}
+	read, err := uc.reader.Read(ctx, source)
+	if err != nil {
+		return "", fmt.Errorf("knowledge: read source: %w", err)
+	}
+	return read, nil
 }
 
 type pendingChunk struct {

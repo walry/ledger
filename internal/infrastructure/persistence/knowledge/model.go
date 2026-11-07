@@ -36,6 +36,7 @@ type DocumentRow struct {
 	SourceRefID   string    `gorm:"column:source_ref_id;type:text;not null"`
 	SourceTitle   string    `gorm:"column:source_title;type:text"`
 	Title         string    `gorm:"column:title;type:text"`
+	Content       string    `gorm:"column:content;type:text"`
 	Status        string    `gorm:"column:status;type:text;not null;index"`
 	FailureReason string    `gorm:"column:failure_reason;type:text"`
 	CreatedAt     time.Time `gorm:"column:created_at;not null"`
@@ -163,6 +164,7 @@ func documentToRow(d *domain.Document) *DocumentRow {
 		SourceRefID:   src.RefID,
 		SourceTitle:   src.Title,
 		Title:         d.Title(),
+		Content:       d.Content(),
 		Status:        string(d.Status()),
 		FailureReason: d.FailureReason(),
 		CreatedAt:     d.CreatedAt(),
@@ -177,7 +179,7 @@ func documentFromRow(row *DocumentRow, chunks []*domain.Chunk) *domain.Document 
 		Title: row.SourceTitle,
 	}
 	return domain.RehydrateDocument(
-		domain.DocumentId(row.ID), ddd.OwnerID(row.UserID), domain.KnowledgeBaseId(row.KnowledgeBase), src, row.Title,
+		domain.DocumentId(row.ID), ddd.OwnerID(row.UserID), domain.KnowledgeBaseId(row.KnowledgeBase), src, row.Title, row.Content,
 		chunks, domain.DocumentStatus(row.Status), row.FailureReason, row.CreatedAt, row.UpdatedAt,
 	)
 }

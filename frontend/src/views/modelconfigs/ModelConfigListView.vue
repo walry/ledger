@@ -11,44 +11,52 @@
         <a-radio-button value="rerank">重排</a-radio-button>
       </a-radio-group>
 
-      <a-table
-        class="mt"
-        :columns="columns"
-        :data-source="rows"
+      <AsyncState
         :loading="loading"
-        :pagination="pagination"
-        row-key="ConfigID"
-        @change="onTableChange"
+        :error="loadError"
+        :empty="!rows.length"
+        variant="table"
+        empty-text="暂无模型配置"
+        @retry="load"
       >
-        <template #bodyCell="{ column, record }">
-          <template v-if="column.key === 'Active'">
-            <a-tag :color="record.Active ? 'green' : 'default'">
-              {{ record.Active ? '生效中' : '未生效' }}
-            </a-tag>
+        <DataTable
+          class="mt"
+          :columns="columns"
+          :data-source="rows"
+          :pagination="pagination"
+          row-key="ConfigID"
+          @change="onTableChange"
+        >
+          <template #bodyCell="{ column, record }">
+            <template v-if="column.key === 'Active'">
+              <a-tag :color="record.Active ? 'green' : 'default'">
+                {{ record.Active ? '生效中' : '未生效' }}
+              </a-tag>
+            </template>
+            <template v-else-if="column.key === 'Enabled'">
+              <a-tag :color="record.Enabled ? 'blue' : 'default'">
+                {{ record.Enabled ? '启用' : '停用' }}
+              </a-tag>
+            </template>
+            <template v-else-if="column.key === 'actions'">
+              <a-space>
+                <a-button
+                  v-if="!record.Active"
+                  size="small"
+                  :disabled="!record.Enabled || record.System"
+                  @click="activate(record)"
+                >
+                  设为生效
+                </a-button>
+                <a-tooltip v-if="record.System" title="系统默认配置对所有用户共享，不可修改">
+                  <a-button size="small" disabled>编辑</a-button>
+                </a-tooltip>
+                <a-button v-else size="small" @click="openEdit(record)">编辑</a-button>
+              </a-space>
+            </template>
           </template>
-          <template v-else-if="column.key === 'Enabled'">
-            <a-tag :color="record.Enabled ? 'blue' : 'default'">
-              {{ record.Enabled ? '启用' : '停用' }}
-            </a-tag>
-          </template>
-          <template v-else-if="column.key === 'actions'">
-            <a-space>
-              <a-button
-                v-if="!record.Active"
-                size="small"
-                :disabled="!record.Enabled || record.System"
-                @click="activate(record)"
-              >
-                设为生效
-              </a-button>
-              <a-tooltip v-if="record.System" title="系统默认配置对所有用户共享，不可修改">
-                <a-button size="small" disabled>编辑</a-button>
-              </a-tooltip>
-              <a-button v-else size="small" @click="openEdit(record)">编辑</a-button>
-            </a-space>
-          </template>
-        </template>
-      </a-table>
+        </DataTable>
+      </AsyncState>
     </a-card>
 
     <a-modal
@@ -116,7 +124,10 @@ import { message } from 'ant-design-vue'
 import { computed, onMounted, reactive, ref } from 'vue'
 
 import { modelConfigsApi } from '@/api/modelConfigs'
+import AsyncState from '@/components/AsyncState.vue'
+import DataTable from '@/components/DataTable.vue'
 import PageHeader from '@/components/PageHeader.vue'
+import { COL_WIDTH, tablePagination } from '@/design/table'
 import type { ModelConfig, ModelParameters } from '@/types'
 
 type Usage = 'chat' | 'embedding' | 'rerank'
@@ -141,17 +152,24 @@ const providerOptionsByUsage: Record<Usage, { label: string; value: string }[]> 
 }
 
 const columns = computed(() => {
-  const cols: { title: string; dataIndex?: string; key: string; width?: number }[] = [
-    { title: '名称', dataIndex: 'Name', key: 'Name' },
+  const cols: {
+    title: string
+    dataIndex?: string
+    key: string
+    width?: number
+    ellipsis?: boolean
+    align?: 'left' | 'center' | 'right'
+  }[] = [
+    { title: '名称', dataIndex: 'Name', key: 'Name', width: 180 },
     { title: '供应商', dataIndex: 'Provider', key: 'Provider', width: 140 },
-    { title: '模型', dataIndex: 'Model', key: 'Model' },
+    { title: '模型', dataIndex: 'Model', key: 'Model', width: COL_WIDTH.nameWide, ellipsis: true },
   ]
   if (usage.value === 'embedding') {
-    cols.push({ title: '维度', dataIndex: 'Dimension', key: 'Dimension', width: 100 })
+    cols.push({ title: '维度', dataIndex: 'Dimension', key: 'Dimension', width: 100, align: 'right' })
   }
   cols.push(
-    { title: '生效', key: 'Active', width: 100 },
-    { title: '状态', key: 'Enabled', width: 90 },
+    { title: '生效', key: 'Active', width: 100, align: 'center' },
+    { title: '状态', key: 'Enabled', width: COL_WIDTH.small, align: 'center' },
     { title: '操作', key: 'actions', width: 190 },
   )
   return cols
@@ -159,24 +177,29 @@ const columns = computed(() => {
 
 const rows = ref<ModelConfig[]>([])
 const loading = ref(false)
+const loadError = ref('')
 const total = ref(0)
 const vectorDimension = ref(1536)
 const query = reactive({ offset: 0, limit: 10 })
 
-const pagination = computed(() => ({
-  current: Math.floor(query.offset / query.limit) + 1,
-  pageSize: query.limit,
-  total: total.value,
-  showSizeChanger: true,
-}))
+const pagination = computed(() =>
+  tablePagination(total.value, Math.floor(query.offset / query.limit) + 1, query.limit),
+)
 
 async function load() {
   loading.value = true
+  loadError.value = ''
   try {
-    const res = await modelConfigsApi.list({ usage: usage.value, offset: query.offset, limit: query.limit })
+    const res = await modelConfigsApi.list({
+      usage: usage.value,
+      offset: query.offset,
+      limit: query.limit,
+    })
     rows.value = res.Configs ?? []
     total.value = res.Total ?? 0
     if (res.VectorDimension) vectorDimension.value = res.VectorDimension
+  } catch (e) {
+    loadError.value = e instanceof Error ? e.message : '加载失败'
   } finally {
     loading.value = false
   }

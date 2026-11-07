@@ -6,6 +6,7 @@ import (
 	"github.com/gin-gonic/gin"
 
 	qaapp "github.com/walry/ledger/internal/application/qa"
+	knowledgesvc "github.com/walry/ledger/internal/domain/knowledge/service"
 	runtimedomain "github.com/walry/ledger/internal/domain/runtime"
 	"github.com/walry/ledger/internal/interfaces/http/sse"
 )
@@ -126,9 +127,26 @@ func streamEvent(w *sse.Writer, ev runtimedomain.StreamEvent) error {
 		return w.Send(sse.Event{Event: "error", Data: gin.H{"error": msg}})
 	case runtimedomain.EventDone:
 		return w.Send(sse.Event{Event: "done", Data: gin.H{
-			"answer": ev.Answer,
-			"usage":  gin.H{"promptTokens": ev.Usage.PromptTokens, "completionTokens": ev.Usage.CompletionTokens, "totalTokens": ev.Usage.TotalTokens},
+			"answer":  ev.Answer,
+			"usage":   gin.H{"promptTokens": ev.Usage.PromptTokens, "completionTokens": ev.Usage.CompletionTokens, "totalTokens": ev.Usage.TotalTokens},
+			"sources": sourcesFromChunks(ev.Retrieved),
 		}})
 	}
 	return nil
+}
+
+// sourcesFromChunks 把检索片段转为可供前端渲染引用的来源列表。
+func sourcesFromChunks(chunks []knowledgesvc.RetrievedChunk) []gin.H {
+	out := make([]gin.H, 0, len(chunks))
+	for i, c := range chunks {
+		out = append(out, gin.H{
+			"index":      i + 1,
+			"kbId":       c.KnowledgeBaseID.String(),
+			"documentId": c.DocumentID.String(),
+			"content":    c.Content,
+			"score":      c.Score,
+			"metadata":   c.Metadata,
+		})
+	}
+	return out
 }

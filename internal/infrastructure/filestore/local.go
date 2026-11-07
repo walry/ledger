@@ -60,5 +60,23 @@ func (s *LocalStore) Load(_ context.Context, path string) ([]byte, error) {
 	return data, nil
 }
 
+// Delete 删除存储路径对应的文件。路径必须位于存储目录之内，文件不存在视为成功。
+func (s *LocalStore) Delete(_ context.Context, path string) error {
+	if strings.TrimSpace(path) == "" {
+		return nil
+	}
+	abs, err := filepath.Abs(path)
+	if err != nil {
+		return fmt.Errorf("filestore: resolve path: %w", err)
+	}
+	if abs != s.dir && !strings.HasPrefix(abs, s.dir+string(os.PathSeparator)) {
+		return errors.New("filestore: path escapes storage directory")
+	}
+	if err := os.Remove(abs); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return fmt.Errorf("filestore: delete: %w", err)
+	}
+	return nil
+}
+
 // Dir 返回存储根目录。
 func (s *LocalStore) Dir() string { return s.dir }

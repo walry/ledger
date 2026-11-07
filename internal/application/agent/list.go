@@ -42,5 +42,6 @@ func toAgentSummary(a *agentdomain.Agent) AgentSummaryDTO {
 		ModelConfigID: ref.ConfigID.String(),
 		Model:         ref.Model,
 		Provider:      string(ref.Provider),
+		IsSystem:      a.IsSystem(),
 	}
 }

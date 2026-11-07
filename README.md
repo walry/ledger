@@ -291,10 +291,11 @@ deploy/
 
 | 方法 | 路径 | 说明 |
 | --- | --- | --- |
-| `POST` | `/api/reports` | 上传报告（`multipart/form-data`：`file` 必填，`name` 可选） |
+| `POST` | `/api/reports` | 上传报告（`multipart/form-data`：`file` 必填，`name` 可选）。按内容 SHA-256 指纹去重：同一用户重复上传同一份文档不会新建报告，返回 `200 {reportId, duplicate: true}` 指向已有报告 |
 | `GET` | `/api/reports` | 分页列表（query：`status`、`offset`、`limit`） |
 | `GET` | `/api/reports/:id` | 报告详情（含章节、存储路径等） |
 | `POST` | `/api/reports/:id/parse` | 解析报告（从存储读取原文并结构化） |
+| `GET` | `/api/reports/:id/trace` | 解析处理轨迹（query：`runId` 为空取最近一次；`limit` 默认 200 上限 500）。响应含 `RunID` 与 `Runs`（历次处理尝试，最近的在前、失败标记为 `Failed`），详情页「处理任务」里「解析与抽取」那一行展开后展示 |
 
 ### 知识库
 
@@ -303,7 +304,7 @@ deploy/
 | `GET` | `/api/knowledge-bases` | 分页列表（query：`offset`、`limit`） |
 | `POST` | `/api/knowledge-bases` | 创建知识库 `{name, description?, embeddingModel?, dimension?}` |
 | `GET` | `/api/knowledge-bases/:id` | 知识库详情（含文档列表） |
-| `POST` | `/api/knowledge-bases/:id/documents` | 新增文档并索引 `{title?, sourceKind?, sourceRefId?, text}` |
+| `POST` | `/api/knowledge-bases/:id/documents` | 新增文档并索引 `{title?, sourceKind?, sourceRefId}`：正文由服务端按来源类型读取（`report` 报告 ID / `file` 文件存储路径 / `url` 链接） |
 | `POST` | `/api/documents/:id/reindex` | 重建文档索引 `{text?}` |
 | `POST` | `/api/knowledge/search` | 语义检索 `{query, knowledgeBaseIds?, topK?}` |
 
@@ -399,6 +400,7 @@ deploy/
 
 ```text
 POST /api/reports              保存原文件到本地存储，Report 聚合落库（状态 uploaded）
+        │  （同用户同内容的文档已在库中：不建新报告，返回已有 reportId）
         │  （若设置 DEFAULT_KB_ID，装配层已订阅 ReportUploaded）
         ▼
 ReportUploaded 事件 ──► knowledge 事件处理器：抽取报告全文 → AddDocument（切片 + 向量化 + pgvector 写入）

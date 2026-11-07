@@ -18,7 +18,8 @@ type DigitalEmployeeConfig struct {
 	Executor      *AgentExecutor
 	Tasks         analysis.Repository
 	Reports       report.Repository
-	Statements    report.StatementRepository
+	Snapshots     report.SnapshotRepository
+	Notes         report.NoteRepository
 	Conversations conversation.Repository
 	Events        ddd.EventBus
 	IDs           idgen.Generator
@@ -116,19 +117,25 @@ func (d *DigitalEmployee) composeQuestion(ctx context.Context, task *analysis.An
 }
 
 // composeStructured 将结构化三大报表和附注渲染为提示词；没有数据时返回空串。
+//
+// 读的是「当前有效快照」：机器抽取 + 人工校对 + 跨版本合并已经在视图里做完，
+// 这里拿到什么就写什么，不再自己拼优先级——拼错一次，模型看到的数字就与
+// 页面上的不同，而没有人会发现。
 func (d *DigitalEmployee) composeStructured(ctx context.Context, r *report.Report) string {
-	if d.cfg.Statements == nil || r == nil {
+	if d.cfg.Snapshots == nil || r == nil {
 		return ""
 	}
-	statements, err := d.cfg.Statements.ListByReport(ctx, r.ID())
-	if err != nil {
+	snapshot, err := d.cfg.Snapshots.Load(ctx, r.ID())
+	if err != nil || snapshot.IsEmpty() {
 		return ""
 	}
-	notes, err := d.cfg.Statements.ListNotes(ctx, r.ID())
-	if err != nil {
-		return ""
+	var notes []*report.Note
+	if d.cfg.Notes != nil {
+		if rows, err := d.cfg.Notes.ListByReport(ctx, r.ID()); err == nil {
+			notes = rows
+		}
 	}
-	if len(statements) == 0 && len(notes) == 0 {
+	if len(snapshot.Statements()) == 0 && len(notes) == 0 {
 		return ""
 	}
 
@@ -138,11 +145,10 @@ func (d *DigitalEmployee) composeStructured(ctx context.Context, r *report.Repor
 		report.StatementIncome,
 		report.StatementCashFlow,
 	} {
-		for _, stmt := range statements {
-			if stmt == nil || stmt.Kind() != kind {
-				continue
+		for _, scope := range []report.StatementScope{report.ScopeConsolidated, report.ScopeParent} {
+			if stmt := snapshot.Statement(kind, scope); stmt != nil {
+				writeStatement(&b, stmt)
 			}
-			writeStatement(&b, stmt)
 		}
 	}
 	for _, note := range notes {
@@ -154,35 +160,43 @@ func (d *DigitalEmployee) composeStructured(ctx context.Context, r *report.Repor
 	return strings.TrimSpace(b.String())
 }
 
-func writeStatement(b *strings.Builder, stmt *report.Statement) {
+func writeStatement(b *strings.Builder, stmt *report.StatementSnapshot) {
+	if stmt == nil {
+		return
+	}
 	fmt.Fprintf(b, "【%s】", stmt.Title())
 	if stmt.Unit() != "" {
 		fmt.Fprintf(b, "单位：%s ", stmt.Unit())
 	}
-	if stmt.Period() != "" {
-		fmt.Fprintf(b, "期间：%s", stmt.Period())
+	if stmt.SourcePeriod() != "" {
+		fmt.Fprintf(b, "期间：%s", stmt.SourcePeriod())
 	}
 	b.WriteString("\n")
-	columns := stmt.Columns()
-	if len(columns) == 0 {
-		columns = []string{"本期金额", "上期金额"}
+	headers := make([]string, 0, len(stmt.Periods()))
+	for _, ref := range stmt.Periods() {
+		headers = append(headers, ref.Label())
+	}
+	if len(headers) == 0 {
+		headers = []string{"本期金额", "上期金额"}
 	}
 	b.WriteString("| 项目 | ")
-	b.WriteString(strings.Join(columns, " | "))
+	b.WriteString(strings.Join(headers, " | "))
 	b.WriteString(" |\n| --- |")
-	for range columns {
+	for range headers {
 		b.WriteString(" --- |")
 	}
 	b.WriteString("\n")
-	for _, item := range stmt.Items() {
-		if item == nil || item.Label() == "" {
+	for _, row := range stmt.Rows() {
+		if row == nil || row.Label() == "" {
 			continue
 		}
-		fmt.Fprintf(b, "| %s | %s | %s |\n",
-			item.Label(),
-			firstNonEmptyRuntime(item.CurrentText(), floatText(item.Current())),
-			firstNonEmptyRuntime(item.PriorText(), floatText(item.Prior())),
-		)
+		b.WriteString("| ")
+		b.WriteString(row.Label())
+		for i := range headers {
+			b.WriteString(" | ")
+			b.WriteString(firstNonEmptyRuntime(stmt.RawText(row, i), floatText(stmt.RawValue(row, i))))
+		}
+		b.WriteString(" |\n")
 	}
 	b.WriteString("\n")
 }

@@ -16,6 +16,9 @@ type Source struct {
 	ContentType string
 	Size        int64
 	StoragePath string
+	// Checksum 是文件内容的指纹（见 Checksum），用于识别「同一份文档又传了一次」。
+	// 空串表示上传时没有计算：旧数据如此，内容为空的上传也如此，两者都不参与去重。
+	Checksum string
 }
 
 // ParsedSection 是解析器产出的章节（值对象），由聚合根转换为 Section 实体。
@@ -44,6 +47,7 @@ type Report struct {
 	ownerID       ddd.OwnerID
 	name          string
 	source        Source
+	company       CompanyInfo
 	status        Status
 	sections      []*Section
 	rawText       string
@@ -55,7 +59,7 @@ type Report struct {
 }
 
 // NewReport 创建报告并记录 ReportUploaded 事件。
-func NewReport(id ReportId, ownerID ddd.OwnerID, name string, source Source, now time.Time) (*Report, error) {
+func NewReport(id ReportId, ownerID ddd.OwnerID, name string, source Source, company CompanyInfo, now time.Time) (*Report, error) {
 	if id.IsZero() {
 		return nil, errors.New("report: id is required")
 	}
@@ -66,11 +70,17 @@ func NewReport(id ReportId, ownerID ddd.OwnerID, name string, source Source, now
 	if name == "" {
 		return nil, errors.New("report: name is required")
 	}
+	company = normalizeCompanyInfo(company).withDefaultCurrency()
+	if !company.IsEmpty() && company.Source == "" {
+		// 上传时提交的公司信息视为用户填写
+		company.Source = CompanySourceUser
+	}
 	r := &Report{
 		id:         id,
 		ownerID:    ownerID,
 		name:       name,
 		source:     source,
+		company:    company,
 		status:     StatusUploaded,
 		sections:   make([]*Section, 0),
 		uploadedAt: now,
@@ -81,7 +91,7 @@ func NewReport(id ReportId, ownerID ddd.OwnerID, name string, source Source, now
 
 // Rehydrate 从持久化状态重建聚合，不产生新事件。
 func Rehydrate(
-	id ReportId, ownerID ddd.OwnerID, name string, source Source, status Status,
+	id ReportId, ownerID ddd.OwnerID, name string, source Source, company CompanyInfo, status Status,
 	sections []*Section, rawText, failureReason string,
 	uploadedAt time.Time, parsedAt, archivedAt *time.Time,
 ) (*Report, error) {
@@ -99,6 +109,7 @@ func Rehydrate(
 		ownerID:       ownerID,
 		name:          name,
 		source:        source,
+		company:       normalizeCompanyInfo(company),
 		status:        status,
 		sections:      sections,
 		rawText:       rawText,
@@ -120,6 +131,28 @@ func (r *Report) Name() string { return r.name }
 
 // Source 返回来源元信息。
 func (r *Report) Source() Source { return r.source }
+
+// Company 返回公司信息。
+func (r *Report) Company() CompanyInfo { return r.company }
+
+// ApplyExtractedCompanyInfo 用抽取结果补齐空字段（用户填写的值优先）。
+//
+// 返回是否有字段被填充，调用方据此决定是否需要持久化。
+func (r *Report) ApplyExtractedCompanyInfo(extracted CompanyInfo) bool {
+	before := r.company
+	merged, filled := before.Merge(normalizeCompanyInfo(extracted))
+	if !filled {
+		return false
+	}
+	merged = merged.withDefaultCurrency()
+	if before.Source == CompanySourceUser || before.Source == CompanySourceMixed {
+		merged.Source = CompanySourceMixed
+	} else {
+		merged.Source = CompanySourceExtracted
+	}
+	r.company = merged
+	return true
+}
 
 // Status 返回当前状态。
 func (r *Report) Status() Status { return r.status }

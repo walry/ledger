@@ -12,19 +12,29 @@ import (
 
 // ReportRow is the persistence model for the FinancialReport aggregate root.
 type ReportRow struct {
-	ID                string     `gorm:"column:id;primaryKey;type:text"`
-	UserID            string     `gorm:"column:user_id;type:text;not null;default:'';index"`
-	Name              string     `gorm:"column:name;type:text;not null"`
-	SourceFilename    string     `gorm:"column:source_filename;type:text"`
-	SourceContentType string     `gorm:"column:source_content_type;type:text"`
-	SourceSize        int64      `gorm:"column:source_size;not null;default:0"`
-	SourceStoragePath string     `gorm:"column:source_storage_path;type:text"`
-	Status            string     `gorm:"column:status;type:text;not null;index"`
-	RawText           string     `gorm:"column:raw_text;type:text"`
-	FailureReason     string     `gorm:"column:failure_reason;type:text"`
-	UploadedAt        time.Time  `gorm:"column:uploaded_at;not null"`
-	ParsedAt          *time.Time `gorm:"column:parsed_at"`
-	ArchivedAt        *time.Time `gorm:"column:archived_at"`
+	ID                string `gorm:"column:id;primaryKey;type:text"`
+	UserID            string `gorm:"column:user_id;type:text;not null;default:'';index;uniqueIndex:ux_report_reports_user_checksum,priority:1"`
+	Name              string `gorm:"column:name;type:text;not null"`
+	SourceFilename    string `gorm:"column:source_filename;type:text"`
+	SourceContentType string `gorm:"column:source_content_type;type:text"`
+	SourceSize        int64  `gorm:"column:source_size;not null;default:0"`
+	SourceStoragePath string `gorm:"column:source_storage_path;type:text"`
+	// SourceChecksum 是文件内容的 SHA-256 指纹，(user_id, source_checksum) 唯一。
+	//
+	// 唯一索引带 WHERE：旧报告没有指纹（空串），若让空串参与唯一性判定，
+	// 同一个用户的历史报告会在 '' 上彼此冲突，一条都存不进去。
+	SourceChecksum string     `gorm:"column:source_checksum;type:text;not null;default:'';uniqueIndex:ux_report_reports_user_checksum,priority:2,where:source_checksum <> ''"`
+	StockCode      string     `gorm:"column:stock_code;type:text"`
+	CompanyName    string     `gorm:"column:company_name;type:text"`
+	ReportPeriod   string     `gorm:"column:report_period;type:text"`
+	Currency       string     `gorm:"column:currency;type:text"`
+	CompanySource  string     `gorm:"column:company_source;type:text"`
+	Status         string     `gorm:"column:status;type:text;not null;index"`
+	RawText        string     `gorm:"column:raw_text;type:text"`
+	FailureReason  string     `gorm:"column:failure_reason;type:text"`
+	UploadedAt     time.Time  `gorm:"column:uploaded_at;not null"`
+	ParsedAt       *time.Time `gorm:"column:parsed_at"`
+	ArchivedAt     *time.Time `gorm:"column:archived_at"`
 }
 
 // TableName pins the physical table name.
@@ -52,8 +62,12 @@ type SectionRow struct {
 func (SectionRow) TableName() string { return "report_sections" }
 
 // tableJSON is the JSONB wire form for report.Table.
+//
+// page 记录表格所在页码：抽取出的行要能回溯到源文件，页码只能在这里随表格
+// 一起落库，事后再推算是推不出来的。旧数据没有这个字段，反序列化为 0。
 type tableJSON struct {
 	Caption string     `json:"caption"`
+	Page    int        `json:"page,omitempty"`
 	Headers []string   `json:"headers"`
 	Rows    [][]string `json:"rows"`
 }
@@ -61,7 +75,7 @@ type tableJSON struct {
 func tablesToJSON(tables []domain.Table) []byte {
 	out := make([]tableJSON, 0, len(tables))
 	for _, t := range tables {
-		out = append(out, tableJSON{Caption: t.Caption(), Headers: t.Headers(), Rows: t.Rows()})
+		out = append(out, tableJSON{Caption: t.Caption(), Page: t.Page(), Headers: t.Headers(), Rows: t.Rows()})
 	}
 	b, err := json.Marshal(out)
 	if err != nil {
@@ -80,13 +94,14 @@ func tablesFromJSON(b []byte) []domain.Table {
 	}
 	out := make([]domain.Table, 0, len(in))
 	for _, t := range in {
-		out = append(out, domain.NewTable(t.Caption, t.Headers, t.Rows))
+		out = append(out, domain.NewTableAt(t.Page, t.Caption, t.Headers, t.Rows))
 	}
 	return out
 }
 
 func reportToRow(r *domain.Report) *ReportRow {
 	src := r.Source()
+	company := r.Company()
 	return &ReportRow{
 		ID:                r.ID().String(),
 		UserID:            r.OwnerID().String(),
@@ -95,6 +110,12 @@ func reportToRow(r *domain.Report) *ReportRow {
 		SourceContentType: src.ContentType,
 		SourceSize:        src.Size,
 		SourceStoragePath: src.StoragePath,
+		SourceChecksum:    src.Checksum,
+		StockCode:         company.StockCode,
+		CompanyName:       company.CompanyName,
+		ReportPeriod:      company.Period,
+		Currency:          company.Currency,
+		CompanySource:     company.Source,
 		Status:            string(r.Status()),
 		RawText:           r.RawText(),
 		FailureReason:     r.FailureReason(),
@@ -128,15 +149,26 @@ func sectionFromRow(row *SectionRow) (*domain.Section, error) {
 	return s, nil
 }
 
+// dddOwner 避免在模型文件里重复导入 ddd。
+func dddOwner(v string) ddd.OwnerID { return ddd.OwnerID(v) }
+
 func reportFromRow(row *ReportRow, sections []*domain.Section) (*domain.Report, error) {
 	src := domain.Source{
 		Filename:    row.SourceFilename,
 		ContentType: row.SourceContentType,
 		Size:        row.SourceSize,
 		StoragePath: row.SourceStoragePath,
+		Checksum:    row.SourceChecksum,
+	}
+	company := domain.CompanyInfo{
+		StockCode:   row.StockCode,
+		CompanyName: row.CompanyName,
+		Period:      row.ReportPeriod,
+		Currency:    row.Currency,
+		Source:      row.CompanySource,
 	}
 	return domain.Rehydrate(
-		domain.ReportId(row.ID), ddd.OwnerID(row.UserID), row.Name, src, domain.Status(row.Status),
+		domain.ReportId(row.ID), ddd.OwnerID(row.UserID), row.Name, src, company, domain.Status(row.Status),
 		sections, row.RawText, row.FailureReason,
 		row.UploadedAt, row.ParsedAt, row.ArchivedAt,
 	)

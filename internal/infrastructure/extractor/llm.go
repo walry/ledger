@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log/slog"
 	"strings"
+	"time"
 
 	"github.com/walry/ledger/internal/domain/modelconfig"
 	"github.com/walry/ledger/internal/domain/report"
@@ -55,8 +56,16 @@ func (e *LLMExtractor) Available() bool {
 var _ reportservice.Extractor = (*LLMExtractor)(nil)
 
 type llmResult struct {
+	Company    llmCompany     `json:"company"`
 	Statements []llmStatement `json:"statements"`
 	Notes      []llmNote      `json:"notes"`
+}
+
+type llmCompany struct {
+	StockCode   string `json:"stockCode"`
+	CompanyName string `json:"companyName"`
+	Period      string `json:"period"`
+	Currency    string `json:"currency"`
 }
 
 type llmStatement struct {
@@ -90,9 +99,15 @@ type llmNote struct {
 
 const llmSystemPrompt = `你是一个严谨的财务报告结构化抽取器。你只能依据用户提供的报告文本抽取信息，禁止猜测、补全或编造任何科目和金额。
 
-请从文本中抽取资产负债表、利润表、现金流量表和财务报表附注，并只输出一个 JSON 对象，不要输出 Markdown 代码块或任何解释。
+请从文本中抽取报告所属公司信息、资产负债表、利润表、现金流量表和财务报表附注，并只输出一个 JSON 对象，不要输出 Markdown 代码块或任何解释。
 JSON 结构如下：
 {
+  "company": {
+    "stockCode": "股票代码，如 600519；未披露则为空串",
+    "companyName": "公司全称，如 贵州茅台酒股份有限公司；未披露则为空串",
+    "period": "报告期，如 2024-12-31 或 2024年度",
+    "currency": "CNY"
+  },
   "statements": [
     {
       "kind": "balance_sheet | income_statement | cash_flow_statement",
@@ -129,24 +144,59 @@ JSON 结构如下：
 
 // Extract 调用模型并解析 JSON 结果。
 func (e *LLMExtractor) Extract(ctx context.Context, in reportservice.ExtractionInput) (reportservice.ExtractionResult, error) {
+	// 模型兜底是整条解析链里最慢、最贵的一步，跳过它的每个理由都要在轨迹上留痕：
+	// 否则「为什么这份报告 method=rule」只能去翻服务端日志。
+	progress := in.Progress
 	if !e.Available() {
+		e.logger.Warn("llm extractor unavailable; skipping")
+		progress.Warn(report.TraceStageExtract, "模型抽取器不可用，跳过兜底",
+			reportservice.Field("reason", "unavailable"))
 		return reportservice.ExtractionResult{}, nil
 	}
 	client, model := e.client, e.model
 	if e.resolve != nil {
 		resolvedClient, resolvedModel, err := e.resolve(ctx)
 		if err != nil {
+			e.logger.Error("llm extractor resolve model failed", "error", err)
+			progress.Fail(report.TraceStageExtract, "解析模型配置失败", err)
 			return reportservice.ExtractionResult{}, fmt.Errorf("extractor/llm: resolve model: %w", err)
 		}
 		client, model = resolvedClient, resolvedModel
 	}
 	if client == nil || strings.TrimSpace(model) == "" {
+		e.logger.Warn("llm extractor no model configured; skipping")
+		progress.Warn(report.TraceStageExtract, "未配置可用模型，跳过兜底",
+			reportservice.Field("reason", "no_model"))
 		return reportservice.ExtractionResult{}, nil
 	}
 	input := buildLLMInput(in)
 	if strings.TrimSpace(input) == "" {
+		e.logger.Warn("llm extractor empty input; skipping")
+		progress.Warn(report.TraceStageExtract, "喂给模型的文本为空，跳过兜底",
+			reportservice.Field("reason", "empty_input"))
 		return reportservice.ExtractionResult{}, nil
 	}
+	inputRunes := len([]rune(input))
+	truncated := inputRunes >= maxLLMInputRunes
+	progress.Report(reportservice.Progress{
+		Stage:   report.TraceStageExtract,
+		Level:   report.TraceInfo,
+		Message: "发起模型调用",
+		Key:     "llm/invoke",
+		Fields: []report.TraceField{
+			reportservice.Field("model", model),
+			reportservice.Field("inputRunes", inputRunes),
+			reportservice.Field("truncated", truncated),
+			reportservice.Field("sections", len(in.Sections)),
+		},
+	})
+	e.logger.Info("llm extractor start",
+		"model", model,
+		"inputRunes", inputRunes,
+		"truncated", inputRunes >= maxLLMInputRunes,
+		"rawTextLen", len(in.RawText),
+	)
+	startedAt := time.Now()
 	resp, err := client.Invoke(ctx, modelconfig.Request{
 		Model:  model,
 		System: llmSystemPrompt,
@@ -155,22 +205,72 @@ func (e *LLMExtractor) Extract(ctx context.Context, in reportservice.ExtractionI
 			Content: "请抽取以下财务报告文本：\n\n" + input,
 		}},
 	})
+	latency := time.Since(startedAt)
 	if err != nil {
+		progress.Fail(report.TraceStageExtract, "模型调用失败", err,
+			reportservice.Field("model", model),
+			reportservice.Field("latencyMs", latency.Milliseconds()))
 		return reportservice.ExtractionResult{}, fmt.Errorf("extractor/llm: invoke: %w", err)
 	}
+	progress.Report(reportservice.Progress{
+		Stage:    report.TraceStageExtract,
+		Level:    report.TraceInfo,
+		Message:  "模型返回",
+		Key:      "llm/return",
+		Duration: latency,
+		Fields: []report.TraceField{
+			reportservice.Field("model", model),
+			reportservice.Field("responseLen", len(resp.Content)),
+		},
+	})
 	raw, err := decodeJSONObject(resp.Content)
 	if err != nil {
+		e.logger.Error("llm extractor decode json failed",
+			"model", model,
+			"responseLen", len(resp.Content),
+			"error", err,
+		)
+		progress.Fail(report.TraceStageExtract, "模型返回的不是 JSON", err,
+			reportservice.Field("model", model),
+			reportservice.Field("responseLen", len(resp.Content)))
 		return reportservice.ExtractionResult{}, fmt.Errorf("extractor/llm: decode json: %w", err)
 	}
 	var parsed llmResult
 	if err := json.Unmarshal(raw, &parsed); err != nil {
+		e.logger.Error("llm extractor unmarshal failed",
+			"model", model,
+			"responseLen", len(resp.Content),
+			"error", err,
+		)
+		progress.Fail(report.TraceStageExtract, "模型返回的 JSON 结构不符", err,
+			reportservice.Field("model", model),
+			reportservice.Field("responseLen", len(resp.Content)))
 		return reportservice.ExtractionResult{}, fmt.Errorf("extractor/llm: unmarshal: %w", err)
 	}
-	return convertLLMResult(parsed), nil
+	result := convertLLMResult(parsed)
+	progress.Info(report.TraceStageExtract, "模型抽取完成",
+		reportservice.Field("statements", len(result.Statements)),
+		reportservice.Field("notes", len(result.Notes)))
+	e.logger.Info("llm extractor done",
+		"model", model,
+		"responseLen", len(resp.Content),
+		"statements", len(result.Statements),
+		"notes", len(result.Notes),
+		"companyDetected", !result.Company.IsEmpty(),
+	)
+	return result, nil
 }
 
 func convertLLMResult(in llmResult) reportservice.ExtractionResult {
-	out := reportservice.ExtractionResult{Method: "llm"}
+	out := reportservice.ExtractionResult{
+		Method: "llm",
+		Company: report.CompanyInfo{
+			StockCode:   strings.TrimSpace(in.Company.StockCode),
+			CompanyName: strings.TrimSpace(in.Company.CompanyName),
+			Period:      strings.TrimSpace(in.Company.Period),
+			Currency:    firstNonEmpty(strings.TrimSpace(in.Company.Currency), "CNY"),
+		},
+	}
 	for _, s := range in.Statements {
 		kind := report.StatementKind(strings.TrimSpace(s.Kind))
 		if !kind.Valid() {
@@ -331,29 +431,67 @@ var _ reportservice.Extractor = (*CompositeExtractor)(nil)
 
 // Extract 执行规则抽取，并按需调用 LLM 补齐。
 func (c *CompositeExtractor) Extract(ctx context.Context, in reportservice.ExtractionInput) (reportservice.ExtractionResult, error) {
+	progress := in.Progress
 	ruleResult, err := c.rule.Extract(ctx, in)
 	if err != nil {
 		return reportservice.ExtractionResult{}, err
 	}
-	needLLM := !hasAllKinds(ruleResult.Statements) || len(ruleResult.Notes) == 0
-	if !needLLM || !c.llm.Available() {
+	missing := missingKinds(ruleResult.Statements)
+	needLLM := len(missing) > 0 || len(ruleResult.Notes) == 0
+	if !needLLM {
 		return ruleResult, nil
 	}
+	if !c.llm.Available() {
+		progress.Warn(report.TraceStageExtract, "规则结果不完整 · 缺 "+strings.Join(missingTitles(missing), "、")+"，且模型兜底不可用",
+			reportservice.Field("missingKinds", strings.Join(missing, ",")),
+			reportservice.Field("notes", len(ruleResult.Notes)))
+		return ruleResult, nil
+	}
+	progress.Report(reportservice.Progress{
+		Stage:   report.TraceStageExtract,
+		Level:   report.TraceInfo,
+		Message: "规则抽取不完整 · 缺 " + strings.Join(missingTitles(missing), "、") + "，转模型兜底",
+		Key:     "composite/llm",
+		Fields: []report.TraceField{
+			reportservice.Field("missingKinds", strings.Join(missing, ",")),
+			reportservice.Field("notesFound", len(ruleResult.Notes)),
+		},
+	})
 	llmResult, err := c.llm.Extract(ctx, in)
 	if err != nil {
 		c.logger.Warn("llm statement extraction failed; using rule result", "error", err)
 		return ruleResult, nil
 	}
 	merged := mergeResults(ruleResult, llmResult)
+	progress.Info(report.TraceStageExtract, "合并规则与模型结果",
+		reportservice.Field("method", merged.Method),
+		reportservice.Field("statements", len(merged.Statements)),
+		reportservice.Field("notes", len(merged.Notes)))
 	return merged, nil
 }
 
-func hasAllKinds(statements []reportservice.ExtractedStatement) bool {
+// missingTitles 把报表代码翻成中文，用于轨迹的人类可读文案。
+func missingTitles(kinds []string) []string {
+	titles := make([]string, 0, len(kinds))
+	for _, k := range kinds {
+		titles = append(titles, report.StatementKind(k).DefaultTitle())
+	}
+	return titles
+}
+
+// missingKinds 列出规则抽取没覆盖到的报表类型，按固定顺序返回，便于轨迹对比。
+func missingKinds(statements []reportservice.ExtractedStatement) []string {
 	seen := map[report.StatementKind]bool{}
 	for _, s := range statements {
 		seen[s.Kind] = true
 	}
-	return seen[report.StatementBalanceSheet] && seen[report.StatementIncome] && seen[report.StatementCashFlow]
+	missing := make([]string, 0, 3)
+	for _, kind := range orderedKinds() {
+		if !seen[kind] {
+			missing = append(missing, kind.String())
+		}
+	}
+	return missing
 }
 
 func mergeResults(rule, llm reportservice.ExtractionResult) reportservice.ExtractionResult {
@@ -374,6 +512,10 @@ func mergeResults(rule, llm reportservice.ExtractionResult) reportservice.Extrac
 	if len(out.Notes) == 0 && len(llm.Notes) > 0 {
 		out.Notes = llm.Notes
 		added = true
+	}
+	// 公司信息：规则识别结果优先，缺失字段由 LLM 补齐（不影响报表的 method 标注）
+	if merged, filled := out.Company.Merge(llm.Company); filled {
+		out.Company = merged
 	}
 	switch {
 	case added && len(rule.Statements) > 0:

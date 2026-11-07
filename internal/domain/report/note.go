@@ -9,9 +9,14 @@ import (
 )
 
 // Note 是财务报表附注。
+//
+// 附注挂在 run 上而不是报告上：同一份报告每次解析都会重新抽一遍附注，
+// 挂报告意味着「这一条附注是哪次解析的产物」永远说不清，
+// 也意味着重解析必须覆盖旧值——而覆盖就是丢失。
 type Note struct {
 	id        NoteId
 	reportID  ReportId
+	runID     RunId
 	ownerID   ddd.OwnerID
 	noteNo    string
 	noteType  string
@@ -26,6 +31,7 @@ type Note struct {
 func NewNote(
 	id NoteId,
 	reportID ReportId,
+	runID RunId,
 	ownerID ddd.OwnerID,
 	noteNo, noteType, title, content string,
 	sortOrder int,
@@ -37,6 +43,9 @@ func NewNote(
 	}
 	if reportID.IsZero() {
 		return nil, errors.New("report: note report id is required")
+	}
+	if runID.IsZero() {
+		return nil, errors.New("report: note run id is required")
 	}
 	if ownerID.IsZero() {
 		return nil, errors.New("report: note owner is required")
@@ -55,6 +64,7 @@ func NewNote(
 	return &Note{
 		id:        id,
 		reportID:  reportID,
+		runID:     runID,
 		ownerID:   ownerID,
 		noteNo:    strings.TrimSpace(noteNo),
 		noteType:  strings.TrimSpace(noteType),
@@ -70,6 +80,7 @@ func NewNote(
 func RehydrateNote(
 	id NoteId,
 	reportID ReportId,
+	runID RunId,
 	ownerID ddd.OwnerID,
 	noteNo, noteType, title, content string,
 	sortOrder int,
@@ -77,7 +88,7 @@ func RehydrateNote(
 	createdAt time.Time,
 ) *Note {
 	return &Note{
-		id: id, reportID: reportID, ownerID: ownerID,
+		id: id, reportID: reportID, runID: runID, ownerID: ownerID,
 		noteNo: noteNo, noteType: noteType, title: title, content: content,
 		sortOrder: sortOrder, method: method, createdAt: createdAt,
 	}
@@ -88,6 +99,9 @@ func (n *Note) ID() NoteId { return n.id }
 
 // ReportID 返回所属报告。
 func (n *Note) ReportID() ReportId { return n.reportID }
+
+// RunID 返回产出这条附注的解析版本。
+func (n *Note) RunID() RunId { return n.runID }
 
 // OwnerID 返回归属用户。
 func (n *Note) OwnerID() ddd.OwnerID { return n.ownerID }

@@ -448,6 +448,55 @@ func TestAgentExecutorStream_EmitsDeltasAndToolEvents(t *testing.T) {
 	}
 }
 
+// 系统内置智能体不绑定模型配置，执行时应回退到当前用户激活的对话模型。
+func TestAgentExecutorRun_SystemAgentUsesActiveModel(t *testing.T) {
+	fx := newFixture(t, false)
+	ctx := ddd.WithOwner(context.Background(), "user-1")
+
+	// 激活对话模型配置（NewModelConfig 默认未激活）
+	mc, err := fx.models.FindByID(ctx, modelconfigdomain.NewModelConfigId("mc-1"))
+	if err != nil {
+		t.Fatalf("load model config: %v", err)
+	}
+	mc.Activate(fx.now)
+	if err := fx.models.Save(ctx, mc); err != nil {
+		t.Fatalf("activate model config: %v", err)
+	}
+
+	prompt, _ := agentdomain.NewSystemPrompt("你是内置问答助手。")
+	actx, _ := agentdomain.NewAgentContext(nil, 2, 3)
+	sys, err := agentdomain.NewSystemAgent(agentdomain.NewAgentId("agent-sys"), "内置问答", "", prompt, actx, fx.now)
+	if err != nil {
+		t.Fatalf("system agent: %v", err)
+	}
+	if err := sys.Publish(fx.now); err != nil {
+		t.Fatalf("publish: %v", err)
+	}
+	sys.PullEvents()
+	if err := fx.agents.Save(ctx, sys); err != nil {
+		t.Fatalf("save system agent: %v", err)
+	}
+
+	conv, err := conversationdomain.NewConversation(
+		conversationdomain.NewConversationId("conv-sys"), ddd.OwnerID("user-1"), "t", sys.ID(), sys.Version(), fx.now,
+	)
+	if err != nil {
+		t.Fatalf("conversation: %v", err)
+	}
+	conv.PullEvents()
+	if err := fx.convs.Save(ctx, conv); err != nil {
+		t.Fatalf("save conversation: %v", err)
+	}
+
+	res, err := fx.executor.Run(ctx, RunInput{ConversationID: conv.ID(), Question: "你好"})
+	if err != nil {
+		t.Fatalf("run system agent: %v", err)
+	}
+	if res.Answer == "" {
+		t.Fatal("expected an answer from system agent via active model")
+	}
+}
+
 func TestAgentExecutorRun_RejectsArchivedConversation(t *testing.T) {
 	fx := newFixture(t, false)
 	ctx := context.Background()

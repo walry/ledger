@@ -1,3 +1,5 @@
+/* 全局基础样式：所有颜色/字体/间距均引用 design/tokens.css 的令牌。 */
+
 html,
 body,
 #app {
@@ -5,20 +7,28 @@ body,
   margin: 0;
 }
 
+body {
+  color: var(--text-primary);
+  background: var(--bg-layout);
+  font-family: var(--font-sans);
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+}
+
 .page {
-  padding: 16px 24px;
+  padding: var(--page-padding-y) var(--page-padding-x);
 }
 
 .page-toolbar {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 12px;
-  margin-bottom: 16px;
+  gap: var(--space-3);
+  margin-bottom: var(--space-4);
 }
 
 .muted {
-  color: rgba(0, 0, 0, 0.45);
+  color: var(--text-tertiary);
 }
 
 .pre-wrap {
@@ -26,39 +36,50 @@ body,
   word-break: break-word;
 }
 
+/* 数字单元格使用等宽数字，纵向对齐不跳动 */
+.num {
+  font-variant-numeric: tabular-nums;
+  font-feature-settings: 'tnum';
+}
+
+/* 表格分页与内容保持统一间距 */
+.ant-table-pagination.ant-pagination {
+  margin: 16px 0 0;
+}
+
 .chat-list {
   max-height: 60vh;
   overflow-y: auto;
-  padding: 8px 0;
+  padding: var(--space-2) 0;
 }
 
 .chat-bubble {
   max-width: 80%;
-  margin: 8px 0;
-  padding: 8px 12px;
-  border-radius: 8px;
+  margin: var(--space-2) 0;
+  padding: var(--space-2) var(--space-3);
+  border-radius: var(--radius-md);
   white-space: pre-wrap;
   word-break: break-word;
 }
 
 .chat-bubble.user {
   margin-left: auto;
-  background: #e6f4ff;
+  background: var(--color-primary-bg);
 }
 
 .chat-bubble.assistant {
   margin-right: auto;
-  background: #f5f5f5;
+  background: var(--bg-subtle);
 }
 
 .chat-bubble.system {
   margin-right: auto;
-  background: #fffbe6;
-  font-size: 12px;
+  background: var(--color-warning-bg);
+  font-size: var(--font-size-xs);
 }
 
 .chat-bubble.tool {
   margin-right: auto;
-  background: #f6ffed;
-  font-size: 12px;
+  background: var(--color-success-bg);
+  font-size: var(--font-size-xs);
 }

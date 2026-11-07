@@ -9,6 +9,7 @@ import (
 	reportapp "github.com/walry/ledger/internal/application/report"
 	"github.com/walry/ledger/internal/domain/ddd"
 	reportdomain "github.com/walry/ledger/internal/domain/report"
+	"github.com/walry/ledger/internal/infrastructure/eventhub"
 )
 
 // ReportWorker 轮询 report_jobs 并执行解析/抽取与向量化任务。
@@ -19,15 +20,17 @@ type ReportWorker struct {
 	logger   *slog.Logger
 	interval time.Duration
 	lease    time.Duration
+	hub      *eventhub.Hub
 }
 
-// NewReportWorker 创建报告任务 worker。
+// NewReportWorker 创建报告任务 worker。hub 可为 nil（不推送事件）。
 func NewReportWorker(
 	parse *reportapp.RunParseJobUseCase,
 	index *reportapp.RunIndexJobUseCase,
 	jobs reportdomain.JobRepository,
 	logger *slog.Logger,
 	lease time.Duration,
+	hub *eventhub.Hub,
 ) *ReportWorker {
 	if logger == nil {
 		logger = slog.Default()
@@ -37,7 +40,7 @@ func NewReportWorker(
 	}
 	return &ReportWorker{
 		parse: parse, index: index, jobs: jobs, logger: logger,
-		interval: 2 * time.Second, lease: lease,
+		interval: 2 * time.Second, lease: lease, hub: hub,
 	}
 }
 
@@ -85,6 +88,13 @@ func (w *ReportWorker) run(ctx context.Context, workerID int, job *reportdomain.
 	reportID := job.ReportID().String()
 	taskCtx := ddd.WithOwner(ctx, job.OwnerID())
 	w.logger.Info("report job started", "worker", workerID, "jobId", job.ID().String(), "kind", job.Kind().String(), "reportId", reportID)
+	w.publish(job.OwnerID(), eventhub.Event{
+		Type:     eventhub.TypeJobStarted,
+		ReportID: reportID,
+		JobID:    job.ID().String(),
+		JobKind:  job.Kind().String(),
+		Status:   "running",
+	})
 
 	var err error
 	switch job.Kind() {
@@ -101,6 +111,13 @@ func (w *ReportWorker) run(ctx context.Context, workerID int, job *reportdomain.
 			w.logger.Error("mark report job succeeded", "jobId", job.ID().String(), "error", markErr)
 		}
 		w.logger.Info("report job finished", "worker", workerID, "jobId", job.ID().String(), "kind", job.Kind().String())
+		w.publish(job.OwnerID(), eventhub.Event{
+			Type:     eventhub.TypeJobDone,
+			ReportID: reportID,
+			JobID:    job.ID().String(),
+			JobKind:  job.Kind().String(),
+			Status:   "succeeded",
+		})
 		return
 	}
 
@@ -110,12 +127,36 @@ func (w *ReportWorker) run(ctx context.Context, workerID int, job *reportdomain.
 			w.logger.Error("mark report job retry", "jobId", job.ID().String(), "error", markErr)
 		}
 		w.logger.Error("report job failed; scheduled retry", "worker", workerID, "jobId", job.ID().String(), "retryAt", retryAt, "error", err)
+		w.publish(job.OwnerID(), eventhub.Event{
+			Type:     eventhub.TypeJobDone,
+			ReportID: reportID,
+			JobID:    job.ID().String(),
+			JobKind:  job.Kind().String(),
+			Status:   "queued",
+			Error:    err.Error(),
+		})
 		return
 	}
 	if markErr := w.jobs.MarkFailed(taskCtx, job.ID(), err.Error(), now); markErr != nil {
 		w.logger.Error("mark report job failed", "jobId", job.ID().String(), "error", markErr)
 	}
 	w.logger.Error("report job failed permanently", "worker", workerID, "jobId", job.ID().String(), "error", err)
+	w.publish(job.OwnerID(), eventhub.Event{
+		Type:     eventhub.TypeJobDone,
+		ReportID: reportID,
+		JobID:    job.ID().String(),
+		JobKind:  job.Kind().String(),
+		Status:   "failed",
+		Error:    err.Error(),
+	})
+}
+
+// publish 推送任务状态变更；hub 未配置时静默跳过。
+func (w *ReportWorker) publish(owner ddd.OwnerID, ev eventhub.Event) {
+	if w.hub == nil {
+		return
+	}
+	w.hub.Publish(owner, ev)
 }
 
 func retryBackoff(attempts int) time.Duration {

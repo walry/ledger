@@ -22,4 +22,11 @@ export const agentsApi = {
   publish: (id: string) => http.post<AgentVersionResult>(`/agents/${id}/publish`),
   newVersion: (id: string) => http.post<AgentVersionChangeResult>(`/agents/${id}/versions`),
   rollback: (id: string) => http.post<AgentVersionChangeResult>(`/agents/${id}/rollback`),
+  updateSystemPrompt: (id: string, systemPrompt: string) =>
+    http.put<AgentActionRef>(`/agents/${id}/system-prompt`, { systemPrompt }),
+  removeSkill: (id: string, skillId: string) =>
+    http.del<AgentActionRef>(`/agents/${id}/skills/${encodeURIComponent(skillId)}`),
+  unbindTool: (id: string, toolId: string) =>
+    http.del<AgentActionRef>(`/agents/${id}/tools/${encodeURIComponent(toolId)}`),
+  del: (id: string) => http.del<AgentActionRef>(`/agents/${id}`),
 }

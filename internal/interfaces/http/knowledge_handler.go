@@ -12,12 +12,14 @@ import (
 
 // KnowledgeHandler 处理知识库相关请求。
 type KnowledgeHandler struct {
-	create  *knowledgeapp.CreateKnowledgeBaseUseCase
-	addDoc  *knowledgeapp.AddDocumentUseCase
-	reindex *knowledgeapp.ReindexDocumentUseCase
-	search  *knowledgeapp.SearchKnowledgeUseCase
-	listKB  *knowledgeapp.ListKnowledgeBasesUseCase
-	getKB   *knowledgeapp.GetKnowledgeBaseUseCase
+	create    *knowledgeapp.CreateKnowledgeBaseUseCase
+	addDoc    *knowledgeapp.AddDocumentUseCase
+	reindex   *knowledgeapp.ReindexDocumentUseCase
+	search    *knowledgeapp.SearchKnowledgeUseCase
+	listKB    *knowledgeapp.ListKnowledgeBasesUseCase
+	getKB     *knowledgeapp.GetKnowledgeBaseUseCase
+	getDoc    *knowledgeapp.GetDocumentUseCase
+	deleteDoc *knowledgeapp.DeleteDocumentUseCase
 }
 
 // NewKnowledgeHandler 创建处理器。
@@ -28,8 +30,13 @@ func NewKnowledgeHandler(
 	search *knowledgeapp.SearchKnowledgeUseCase,
 	listKB *knowledgeapp.ListKnowledgeBasesUseCase,
 	getKB *knowledgeapp.GetKnowledgeBaseUseCase,
+	getDoc *knowledgeapp.GetDocumentUseCase,
+	deleteDoc *knowledgeapp.DeleteDocumentUseCase,
 ) *KnowledgeHandler {
-	return &KnowledgeHandler{create: create, addDoc: addDoc, reindex: reindex, search: search, listKB: listKB, getKB: getKB}
+	return &KnowledgeHandler{
+		create: create, addDoc: addDoc, reindex: reindex, search: search,
+		listKB: listKB, getKB: getKB, getDoc: getDoc, deleteDoc: deleteDoc,
+	}
 }
 
 // ListKnowledgeBases 分页查询知识库。
@@ -53,6 +60,26 @@ func (h *KnowledgeHandler) GetKnowledgeBase(c *gin.Context) {
 		return
 	}
 	respond(c, nethttp.StatusOK, res)
+}
+
+// GetDocument 查询文档详情：原文 + 有序切片，用于预览。
+func (h *KnowledgeHandler) GetDocument(c *gin.Context) {
+	res, err := h.getDoc.Execute(c.Request.Context(), knowledgeapp.GetDocumentCommand{DocumentID: c.Param("id")})
+	if err != nil {
+		respondError(c, err)
+		return
+	}
+	respond(c, nethttp.StatusOK, res)
+}
+
+// DeleteDocument 删除文档及其向量与知识库引用。
+func (h *KnowledgeHandler) DeleteDocument(c *gin.Context) {
+	err := h.deleteDoc.Execute(c.Request.Context(), knowledgeapp.DeleteDocumentCommand{DocumentID: c.Param("id")})
+	if err != nil {
+		respondError(c, err)
+		return
+	}
+	respond(c, nethttp.StatusOK, gin.H{"deleted": true})
 }
 
 type createKBRequest struct {
@@ -82,11 +109,11 @@ func (h *KnowledgeHandler) CreateKnowledgeBase(c *gin.Context) {
 	respondCreated(c, gin.H{"knowledgeBaseId": res.KnowledgeBaseID})
 }
 
+// addDocumentRequest 只描述来源：正文由服务端按来源类型读取。
 type addDocumentRequest struct {
 	Title       string `json:"title"`
 	SourceKind  string `json:"sourceKind"`
-	SourceRefID string `json:"sourceRefId"`
-	Text        string `json:"text" binding:"required"`
+	SourceRefID string `json:"sourceRefId" binding:"required"`
 }
 
 // AddDocument 向知识库新增文档并建立索引。
@@ -105,7 +132,6 @@ func (h *KnowledgeHandler) AddDocument(c *gin.Context) {
 		Title:           req.Title,
 		SourceKind:      kind,
 		SourceRefID:     req.SourceRefID,
-		Text:            req.Text,
 	})
 	if err != nil {
 		respondError(c, err)

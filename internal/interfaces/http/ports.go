@@ -24,6 +24,7 @@ import (
 type FileStore interface {
 	Save(ctx context.Context, name string, data []byte) (string, error)
 	Load(ctx context.Context, path string) ([]byte, error)
+	Delete(ctx context.Context, path string) error
 }
 
 func respond(c *gin.Context, status int, data any) {

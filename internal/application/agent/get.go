@@ -64,5 +64,6 @@ func (uc *GetAgentUseCase) Execute(ctx context.Context, cmd GetAgentCommand) (Ag
 		PublishedAt:      a.PublishedAt(),
 		Skills:           skills,
 		Tools:            tools,
+		IsSystem:         a.IsSystem(),
 	}, nil
 }

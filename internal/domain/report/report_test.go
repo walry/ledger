@@ -17,7 +17,7 @@ func TestReportLifecycle(t *testing.T) {
 
 	r, err := NewReport(NewReportId("r-1"), ddd.OwnerID("user-1"), "2025年度报告", Source{
 		Filename: "2025.pdf", ContentType: "application/pdf", Size: 1024, StoragePath: "/tmp/2025.pdf",
-	}, now)
+	}, CompanyInfo{}, now)
 	if err != nil {
 		t.Fatalf("new report: %v", err)
 	}
@@ -74,7 +74,7 @@ func TestReportLifecycle(t *testing.T) {
 
 func TestReportMarkFailedThenReparse(t *testing.T) {
 	now := time.Now()
-	r, _ := NewReport(NewReportId("r-2"), ddd.OwnerID("user-1"), "报告", Source{}, now)
+	r, _ := NewReport(NewReportId("r-2"), ddd.OwnerID("user-1"), "报告", Source{}, CompanyInfo{}, now)
 	r.MarkFailed("解析器不支持", now)
 	if r.Status() != StatusFailed || r.FailureReason() == "" {
 		t.Fatalf("expected failed status with reason")

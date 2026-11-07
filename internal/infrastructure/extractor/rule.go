@@ -3,27 +3,49 @@ package extractor
 
 import (
 	"context"
+	"log/slog"
 	"math"
 	"regexp"
 	"strconv"
 	"strings"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/walry/ledger/internal/domain/report"
 	reportservice "github.com/walry/ledger/internal/domain/report/service"
 )
 
 // RuleExtractor 基于文档结构、表格和文本规则抽取三大报表与附注。
-type RuleExtractor struct{}
+type RuleExtractor struct {
+	logger *slog.Logger
+}
 
-// NewRuleExtractor 创建规则抽取器。
-func NewRuleExtractor() *RuleExtractor { return &RuleExtractor{} }
+// NewRuleExtractor 创建规则抽取器。logger 为 nil 时用 slog.Default()。
+func NewRuleExtractor() *RuleExtractor {
+	return &RuleExtractor{logger: slog.Default()}
+}
+
+// NewRuleExtractorWithLogger 创建带指定 logger 的规则抽取器。
+func NewRuleExtractorWithLogger(logger *slog.Logger) *RuleExtractor {
+	if logger == nil {
+		logger = slog.Default()
+	}
+	return &RuleExtractor{logger: logger}
+}
 
 var _ reportservice.Extractor = (*RuleExtractor)(nil)
 
 var (
 	reAmountToken = regexp.MustCompile(`^[（(]?-?[0-9][0-9,]*(?:\.[0-9]+)?[）)]?$|^--$|^—$|^-$`)
 	rePeriod      = regexp.MustCompile(`\d{4}\s*年(?:\s*\d{1,2}\s*月(?:\s*\d{1,2}\s*日)?|度)?`)
-	reUnit        = regexp.MustCompile(`单位\s*[：:]\s*([^\s，,；;、]+)`)
+	// reUnit 匹配「单位：元」这类计量单位。前面不能是「编制/填报/主管/所属」，
+	// 否则会命中「编制单位：<公司名>」。
+	reUnit = regexp.MustCompile(`(?:[^制填报属管]|^)单位\s*[：:]\s*([^\s，,；;、]+)`)
+	// reUnitValue 判断匹配到的文字是否像金额单位（元/万元/亿元…）。
+	reUnitValue   = regexp.MustCompile(`^[（(]?(?:人民币|港币|美元)?[万亿千]?元[）)]?$`)
+	reStockCode   = regexp.MustCompile(`(?:股票代码|证券代码|股票代码及简称|证券简称及代码)\s*[:：]?\s*([0-9]{6})`)
+	reCompanyLbl  = regexp.MustCompile(`(?:公司名称|公司中文名称|中文名称)\s*[:：]\s*([^\s，,；;、]{2,50})`)
+	reCompanyName = regexp.MustCompile(`([\p{Han}A-Za-z0-9（）()·]{2,40}?(?:股份有限公司|集团有限公司|有限责任公司|有限公司))`)
 	reNoteNo      = regexp.MustCompile(`^\s*((?:[一二三四五六七八九十百]+、)|(?:（[一二三四五六七八九十百]+）)|(?:\d+[\.、]))\s*`)
 	reSubNote     = regexp.MustCompile(`(?m)^\s*((?:[一二三四五六七八九十百]+、)|(?:（[一二三四五六七八九十百]+）)|(?:\d+[\.、]))\s*(.+)$`)
 )
@@ -36,7 +58,23 @@ func (e *RuleExtractor) Extract(ctx context.Context, in reportservice.Extraction
 		return reportservice.ExtractionResult{}, err
 	}
 
+	tableCount := 0
+	for _, s := range in.Sections {
+		if s != nil {
+			tableCount += len(s.Tables())
+		}
+	}
+	e.logger.Info("rule extractor start",
+		"sectionCount", len(in.Sections),
+		"tableCount", tableCount,
+		"rawTextLen", len(in.RawText),
+		"filename", in.Filename,
+		"contentType", in.ContentType,
+	)
+
+	progress := in.Progress
 	byKey := make(map[string]*reportservice.ExtractedStatement)
+	unmatched := 0
 	for _, section := range in.Sections {
 		if section == nil {
 			continue
@@ -55,8 +93,10 @@ func (e *RuleExtractor) Extract(ctx context.Context, in reportservice.Extraction
 			}
 		}
 		if !ok {
+			unmatched++
 			continue
 		}
+		before := itemsOfKind(byKey, kind)
 		for _, table := range tables {
 			if table.Empty() {
 				continue
@@ -67,6 +107,34 @@ func (e *RuleExtractor) Extract(ctx context.Context, in reportservice.Extraction
 			}
 			mergeStatement(byKey, stmt)
 		}
+		after := itemsOfKind(byKey, kind)
+		if after == before {
+			// 章节标题认得出是哪张报表，但表格没能解析出行项——
+			// 这是「抽不到数」最常见的一种，必须点名，否则只会看到最终 statements 少一张。
+			progress.Warn(report.TraceStageExtract, "章节识别到报表标题，但表格未解析出行项",
+				reportservice.Field("kind", kind.String()),
+				reportservice.Field("title", section.Title()),
+				reportservice.Field("tables", len(tables)))
+			continue
+		}
+		if before > 0 {
+			// 同一张报表跨页时后续章节只是补充行项，不再单独报一行，
+			// 否则一张 5 页的资产负债表会在轨迹里出现 5 次。
+			continue
+		}
+		progress.Report(reportservice.Progress{
+			Stage: report.TraceStageExtract,
+			Level: report.TraceInfo,
+			// 轨迹是给人看的，用中文标题；kind 字段仍保留代码值供筛选。
+			Message: "识别到报表 · " + kind.DefaultTitle(),
+			Key:     "stmt/" + kind.String(),
+			Fields: []report.TraceField{
+				reportservice.Field("kind", kind.String()),
+				reportservice.Field("title", section.Title()),
+				reportservice.Field("tables", len(tables)),
+				reportservice.Field("items", after),
+			},
+		})
 	}
 
 	for _, kind := range orderedKinds() {
@@ -74,9 +142,20 @@ func (e *RuleExtractor) Extract(ctx context.Context, in reportservice.Extraction
 			continue
 		}
 		stmt := statementFromText(kind, in.RawText)
-		if stmt != nil {
-			mergeStatement(byKey, stmt)
+		if stmt == nil {
+			continue
 		}
+		mergeStatement(byKey, stmt)
+		progress.Report(reportservice.Progress{
+			Stage:   report.TraceStageExtract,
+			Level:   report.TraceInfo,
+			Message: "文本兜底命中 · " + kind.DefaultTitle(),
+			Key:     "text/" + kind.String(),
+			Fields: []report.TraceField{
+				reportservice.Field("kind", kind.String()),
+				reportservice.Field("items", len(stmt.Items)),
+			},
+		})
 	}
 
 	statements := make([]reportservice.ExtractedStatement, 0, len(byKey))
@@ -88,9 +167,49 @@ func (e *RuleExtractor) Extract(ctx context.Context, in reportservice.Extraction
 		}
 	}
 
+	if unmatched > 0 {
+		// 未命中的章节只在这里汇总一条：正常年报里绝大多数表格是附注，
+		// 逐个数一遍就是几十行噪音，而它们的共同信息只有「一共多少个」。
+		level := report.TraceInfo
+		if len(statements) == 0 {
+			// 一条报表都没抽到，这条汇总就是排查的入口，必须显眼。
+			level = report.TraceWarn
+		}
+		progress.Report(reportservice.Progress{
+			Stage:   report.TraceStageExtract,
+			Level:   level,
+			Message: "未匹配章节 " + strconv.Itoa(unmatched) + " 个",
+			Key:     "unmatched",
+			Fields: []report.TraceField{
+				reportservice.Field("sections", len(in.Sections)),
+				reportservice.Field("statements", len(statements)),
+			},
+		})
+	}
+
+	notes := extractNotes(in.Sections)
+	company := detectCompanyMeta(in.RawText)
+
+	kindsDetected := make([]string, 0, len(statements))
+	itemsPerStatement := make(map[string]int, len(statements))
+	textFallbackUsed := tableCount == 0 && len(statements) > 0
+	for _, s := range statements {
+		kindsDetected = append(kindsDetected, s.Kind.String())
+		itemsPerStatement[s.Kind.String()+"|"+s.Scope.String()] = len(s.Items)
+	}
+	e.logger.Info("rule extractor done",
+		"statements", len(statements),
+		"notes", len(notes),
+		"kindsDetected", kindsDetected,
+		"itemsPerStatement", itemsPerStatement,
+		"textFallbackUsed", textFallbackUsed,
+		"companyDetected", !company.IsEmpty(),
+	)
+
 	return reportservice.ExtractionResult{
 		Statements: statements,
-		Notes:      extractNotes(in.Sections),
+		Notes:      notes,
+		Company:    company,
 		Method:     "rule",
 	}, nil
 }
@@ -105,6 +224,17 @@ func orderedKinds() []report.StatementKind {
 
 func statementKey(kind report.StatementKind, scope report.StatementScope) string {
 	return kind.String() + "|" + scope.String()
+}
+
+// itemsOfKind 统计某张报表已经抽到的行项总数（合并报表 + 母公司报表）。
+func itemsOfKind(m map[string]*reportservice.ExtractedStatement, kind report.StatementKind) int {
+	total := 0
+	for _, scope := range []report.StatementScope{report.ScopeConsolidated, report.ScopeParent} {
+		if stmt := m[statementKey(kind, scope)]; stmt != nil {
+			total += len(stmt.Items)
+		}
+	}
+	return total
 }
 
 func hasKind(m map[string]*reportservice.ExtractedStatement, kind report.StatementKind) bool {
@@ -139,6 +269,10 @@ func statementFromTable(kind report.StatementKind, title string, table report.Ta
 	if len(rows) == 0 {
 		return nil
 	}
+	// rowOffset 是「rows 下标 → 源表格数据行序号」的偏移。下面一旦把表头插回
+	// 数据行，rows 就比源表多一行，行号会整体错位；行号是给人对照 PDF 用的，
+	// 不能因为内部纠正而偏移。
+	rowOffset := 0
 
 	labelIdx := labelColumnIndex(headers)
 	amountIdx := amountColumnIndexes(headers, labelIdx)
@@ -160,6 +294,7 @@ func statementFromTable(kind report.StatementKind, title string, table report.Ta
 		fixed = append(fixed, "项目")
 		fixed = append(fixed, defaults...)
 		rows = append([][]string{headers}, rows...)
+		rowOffset = 1
 		headers = fixed
 		labelIdx = 0
 		amountIdx = amountIdx[:0]
@@ -181,16 +316,22 @@ func statementFromTable(kind report.StatementKind, title string, table report.Ta
 	}
 
 	currentSection := ""
-	for _, row := range rows {
+	for i, row := range rows {
 		if len(row) == 0 {
 			continue
+		}
+		source := reportservice.ExtractedItem{
+			SourcePage:  table.Page(),
+			SourceTable: table.Caption(),
+			SourceRow:   i - rowOffset + 1,
+			SourceText:  joinRowText(row),
 		}
 		label := cell(row, labelIdx)
 		if label == "" {
 			label = firstNonEmptyCells(row, labelIdx)
 		}
 		label = cleanLabel(label)
-		if label == "" || isHeaderLabel(label) {
+		if label == "" || isHeaderLabel(label) || isNumericLabel(label) {
 			continue
 		}
 
@@ -218,25 +359,22 @@ func statementFromTable(kind report.StatementKind, title string, table report.Ta
 		if parsedCount == 0 {
 			if isSectionLabel(label) {
 				currentSection = label
-				stmt.Items = append(stmt.Items, reportservice.ExtractedItem{
-					Label:     label,
-					Level:     0,
-					SortOrder: len(stmt.Items),
-				})
+				source.Label = label
+				source.SortOrder = len(stmt.Items)
+				stmt.Items = append(stmt.Items, source)
 			}
 			continue
 		}
-		stmt.Items = append(stmt.Items, reportservice.ExtractedItem{
-			Label:       label,
-			Section:     currentSection,
-			Level:       labelLevel(label),
-			SortOrder:   len(stmt.Items),
-			Current:     current,
-			Prior:       prior,
-			CurrentText: currentText,
-			PriorText:   priorText,
-			IsTotal:     isTotalLabel(label),
-		})
+		source.Label = label
+		source.Section = currentSection
+		source.Level = labelLevel(label)
+		source.SortOrder = len(stmt.Items)
+		source.Current = current
+		source.Prior = prior
+		source.CurrentText = currentText
+		source.PriorText = priorText
+		source.IsTotal = isTotalLabel(label)
+		stmt.Items = append(stmt.Items, source)
 	}
 	if len(stmt.Items) == 0 {
 		return nil
@@ -288,8 +426,9 @@ func statementFromText(kind report.StatementKind, text string) *reportservice.Ex
 		if section {
 			currentSection = label
 			stmt.Items = append(stmt.Items, reportservice.ExtractedItem{
-				Label:     label,
-				SortOrder: len(stmt.Items),
+				Label:      label,
+				SortOrder:  len(stmt.Items),
+				SourceText: trimmed,
 			})
 			continue
 		}
@@ -304,6 +443,8 @@ func statementFromText(kind report.StatementKind, text string) *reportservice.Ex
 			IsTotal:     isTotalLabel(label),
 			CurrentText: amounts[0].text,
 			Current:     amounts[0].value,
+			// 纯文本没有页码和表格，只有这一行原文可以留证。
+			SourceText: trimmed,
 		}
 		if len(amounts) > 1 {
 			item.PriorText = amounts[1].text
@@ -357,7 +498,7 @@ func parseTextLine(line string) (string, []textAmount, bool) {
 		}
 		return "", nil, false
 	}
-	if label == "" || isHeaderLabel(label) {
+	if label == "" || isHeaderLabel(label) || isNumericLabel(label) {
 		return "", nil, false
 	}
 	return label, amounts, false
@@ -631,10 +772,63 @@ func labelLevel(label string) int {
 	return level
 }
 
+// isNumericLabel 判断标签是不是「只有数字和符号」。
+//
+// 附注号、行次、年份这类内容一旦落进标签列（解析器把附注列并进标签列就会这样），
+// 抽出来的科目名就是「10」「2025」这种纯数字。没有文字就说明这不是科目名，
+// 宁可丢掉这一行，也不能把它当成科目写进报表。
+func isNumericLabel(label string) bool {
+	for _, r := range label {
+		if unicode.IsLetter(r) {
+			return false
+		}
+	}
+	return true
+}
+
+// cleanLabel 归一化标签：去空白、去掉解析残留的竖线，以及粘在科目名前的附注号。
+//
+// 「1货币资金」这种形态来自解析器把附注列（「1」「五、」）并进了标签列；
+// 科目名本身不会以 1~3 位数字开头，因此可以直接剥掉。
 func cleanLabel(label string) string {
 	label = strings.TrimSpace(label)
 	label = strings.Trim(label, "|")
-	return strings.TrimSpace(label)
+	label = strings.TrimSpace(label)
+	if stripped := stripLabelNotePrefix(label); stripped != "" {
+		label = stripped
+	}
+	return label
+}
+
+// stripLabelNotePrefix 剥掉科目名前面粘着的附注号（「1货币资金」「12存货」）。
+// 只有「1~3 位数字 + 汉字」才剥：「2025年」这类整串数字留给 isNumericLabel 判掉。
+func stripLabelNotePrefix(label string) string {
+	i := 0
+	for i < len(label) && i < 3 && label[i] >= '0' && label[i] <= '9' {
+		i++
+	}
+	if i == 0 || i >= len(label) {
+		return label
+	}
+	first, _ := utf8.DecodeRuneInString(label[i:])
+	if !unicode.Is(unicode.Han, first) {
+		return label
+	}
+	return label[i:]
+}
+
+// joinRowText 把一行单元格拼成原始行文本，只去掉尾部空列：
+// 保留中间的空位，人工对照时一眼就能看出是哪一列没取到值。
+func joinRowText(row []string) string {
+	end := len(row)
+	for end > 0 && strings.TrimSpace(row[end-1]) == "" {
+		end--
+	}
+	parts := make([]string, 0, end)
+	for _, c := range row[:end] {
+		parts = append(parts, strings.TrimSpace(c))
+	}
+	return strings.Join(parts, " | ")
 }
 
 func cell(row []string, i int) string {
@@ -675,9 +869,65 @@ func detectPeriod(text string) string {
 	return ""
 }
 
-func detectUnit(text string) string {
-	if m := reUnit.FindStringSubmatch(text); len(m) > 1 {
+// metaScanRunes 限制公司信息只在文档头部（封面/抬头）范围内识别，
+// 避免正文中的客户名、子公司名干扰。
+const metaScanRunes = 4000
+
+// detectCompanyMeta 从报告头部识别公司信息，供上传时留空的字段兜底。
+func detectCompanyMeta(rawText string) report.CompanyInfo {
+	info := report.CompanyInfo{}
+	runes := []rune(rawText)
+	if len(runes) > metaScanRunes {
+		runes = runes[:metaScanRunes]
+	}
+	text := string(runes)
+	if strings.TrimSpace(text) == "" {
+		return info
+	}
+	info.StockCode = detectStockCode(text)
+	info.CompanyName = detectCompanyName(text)
+	info.Period = detectPeriod(text)
+	if !info.IsEmpty() {
+		info.Currency = "CNY"
+	}
+	return info
+}
+
+func detectStockCode(text string) string {
+	if m := reStockCode.FindStringSubmatch(text); len(m) > 1 {
 		return strings.TrimSpace(m[1])
+	}
+	return ""
+}
+
+func detectCompanyName(text string) string {
+	if m := reCompanyLbl.FindStringSubmatch(text); len(m) > 1 {
+		return strings.TrimSpace(m[1])
+	}
+	if m := reCompanyName.FindStringSubmatch(text); len(m) > 1 {
+		return strings.TrimSpace(m[1])
+	}
+	return ""
+}
+
+func detectUnit(text string) string {
+	// 「编制单位：<公司名>」也含「单位：」，而一页里往往还有真正的「单位：元」，
+	// 因此优先取像金额单位的匹配，其余只作为兜底。
+	fallback := ""
+	for _, m := range reUnit.FindAllStringSubmatch(text, -1) {
+		v := strings.TrimSpace(m[1])
+		if v == "" {
+			continue
+		}
+		if reUnitValue.MatchString(v) {
+			return v
+		}
+		if fallback == "" {
+			fallback = v
+		}
+	}
+	if fallback != "" {
+		return fallback
 	}
 	n := normalize(text)
 	switch {

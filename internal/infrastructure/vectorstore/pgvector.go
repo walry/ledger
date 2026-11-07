@@ -107,7 +107,9 @@ func (s *PgVectorStore) Upsert(ctx context.Context, kbID knowledge.KnowledgeBase
 		if len(rows) == 0 {
 			return nil
 		}
-		if err := tx.Create(&rows).Error; err != nil {
+		// 大报告可能有上万个切片，一次性 INSERT 会超过 PostgreSQL
+		// 65535 个参数的扩展协议上限，因此分批写入。
+		if err := tx.CreateInBatches(&rows, 200).Error; err != nil {
 			return fmt.Errorf("vectorstore: insert rows: %w", err)
 		}
 		return nil

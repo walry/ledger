@@ -5,33 +5,34 @@
     </PageHeader>
 
     <a-card>
-      <a-table
-        :columns="columns"
-        :data-source="rows"
-        :loading="loading"
-        :pagination="pagination"
-        row-key="ToolID"
-        @change="onTableChange"
-      >
-        <template #bodyCell="{ column, record }">
-          <template v-if="column.key === 'SourceKind'">
-            <StatusTag :status="record.SourceKind" />
+      <AsyncState :loading="loading" :error="loadError" :empty="!rows.length" variant="table" @retry="load">
+        <DataTable
+          :columns="columns"
+          :data-source="rows"
+          :pagination="pagination"
+          row-key="ToolID"
+          @change="onTableChange"
+        >
+          <template #bodyCell="{ column, record }">
+            <template v-if="column.key === 'SourceKind'">
+              <StatusTag :status="record.SourceKind" />
+            </template>
+            <template v-else-if="column.key === 'Enabled'">
+              <a-tooltip v-if="record.System" title="系统内置工具对所有人共享，不可启停">
+                <a-switch :checked="record.Enabled" disabled />
+              </a-tooltip>
+              <a-switch
+                v-else
+                :checked="record.Enabled"
+                @change="(checked: boolean) => toggle(record, checked)"
+              />
+            </template>
+            <template v-else-if="column.key === 'actions'">
+              <a-button size="small" @click="showDetail(record.ToolID)">详情</a-button>
+            </template>
           </template>
-          <template v-else-if="column.key === 'Enabled'">
-            <a-tooltip v-if="record.System" title="系统内置工具对所有人共享，不可启停">
-              <a-switch :checked="record.Enabled" disabled />
-            </a-tooltip>
-            <a-switch
-              v-else
-              :checked="record.Enabled"
-              @change="(checked: boolean) => toggle(record, checked)"
-            />
-          </template>
-          <template v-else-if="column.key === 'actions'">
-            <a-button size="small" @click="showDetail(record.ToolID)">详情</a-button>
-          </template>
-        </template>
-      </a-table>
+        </DataTable>
+      </AsyncState>
     </a-card>
 
     <a-modal v-model:open="registerOpen" title="注册工具" :confirm-loading="submitting" @ok="submit">
@@ -85,37 +86,41 @@ import { message } from 'ant-design-vue'
 import { computed, onMounted, reactive, ref } from 'vue'
 
 import { toolsApi } from '@/api/tools'
+import AsyncState from '@/components/AsyncState.vue'
+import DataTable from '@/components/DataTable.vue'
 import PageHeader from '@/components/PageHeader.vue'
 import StatusTag from '@/components/StatusTag.vue'
+import { COL_WIDTH, tablePagination } from '@/design/table'
 import type { JSONSchema, ToolDetail, ToolSummary } from '@/types'
 
 const columns = [
-  { title: '名称', dataIndex: 'Name', key: 'Name' },
-  { title: '描述', dataIndex: 'Description', key: 'Description' },
-  { title: '来源', dataIndex: 'SourceKind', key: 'SourceKind', width: 120 },
-  { title: '版本', dataIndex: 'Version', key: 'Version', width: 80 },
-  { title: '启用', dataIndex: 'Enabled', key: 'Enabled', width: 90 },
-  { title: '操作', key: 'actions', width: 100 },
+  { title: '名称', dataIndex: 'Name', key: 'Name', width: 180 },
+  { title: '描述', dataIndex: 'Description', key: 'Description', width: COL_WIDTH.description, ellipsis: true },
+  { title: '来源', dataIndex: 'SourceKind', key: 'SourceKind', width: 100 },
+  { title: '版本', dataIndex: 'Version', key: 'Version', width: COL_WIDTH.version, align: 'center' },
+  { title: '启用', dataIndex: 'Enabled', key: 'Enabled', width: COL_WIDTH.small, align: 'center' },
+  { title: '操作', key: 'actions', width: COL_WIDTH.actions },
 ]
 
 const rows = ref<ToolSummary[]>([])
 const loading = ref(false)
+const loadError = ref('')
 const total = ref(0)
 const query = reactive({ offset: 0, limit: 10 })
 
-const pagination = computed(() => ({
-  current: Math.floor(query.offset / query.limit) + 1,
-  pageSize: query.limit,
-  total: total.value,
-  showSizeChanger: true,
-}))
+const pagination = computed(() =>
+  tablePagination(total.value, Math.floor(query.offset / query.limit) + 1, query.limit),
+)
 
 async function load() {
   loading.value = true
+  loadError.value = ''
   try {
     const res = await toolsApi.list({ offset: query.offset, limit: query.limit })
     rows.value = res.Tools ?? []
     total.value = res.Total ?? 0
+  } catch (e) {
+    loadError.value = e instanceof Error ? e.message : '加载失败'
   } finally {
     loading.value = false
   }

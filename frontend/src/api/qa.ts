@@ -6,4 +6,4 @@ export const qaApi = {
 }
 
 export { askStream } from './sse'
-export type { StreamController, StreamHandlers } from './sse'
+export type { StreamController, StreamHandlers, StreamSource } from './sse'
