@@ -9,17 +9,10 @@ type ComputeCommand struct {
 	Codes    []string // 可选，只算指定指标
 }
 
-// Coverage 描述 12 个强制执行科目在这份报告里的映射情况。
-//
-// 它是「这份报告能不能用来做分析」的直接信号：
-// 覆盖率不足时，指标算不出来不是 bug，而是数据还没准备好。
-type Coverage struct {
-	MustTotal   int      `json:"mustTotal"`
-	MustMapped  int      `json:"mustMapped"`
-	MissingMust []string `json:"missingMust,omitempty"`
-}
-
 // ComputeResult 是指标计算结果。
+//
+// Coverage 直接复用领域类型：它描述的是「快照里映射到多少强制科目」这件领域事实，
+// 在应用层再复制一份只会多一次没有意义的字段搬运。
 type ComputeResult struct {
 	ReportID   string                   `json:"reportId"`
 	Scope      string                   `json:"scope"`
@@ -27,7 +20,7 @@ type ComputeResult struct {
 	Indicators []indicatordomain.Result `json:"indicators"`
 	Checks     []indicatordomain.Check  `json:"checks"`
 	Healthy    bool                     `json:"healthy"`
-	Coverage   Coverage                 `json:"coverage"`
+	Coverage   indicatordomain.Coverage `json:"coverage"`
 	Unmapped   []string                 `json:"unmapped,omitempty"`
 	Warnings   []string                 `json:"warnings,omitempty"`
 }

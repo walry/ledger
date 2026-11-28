@@ -10,6 +10,7 @@ import (
 	analysispersist "github.com/walry/ledger/internal/infrastructure/persistence/analysis"
 	coapersist "github.com/walry/ledger/internal/infrastructure/persistence/coa"
 	conversationpersist "github.com/walry/ledger/internal/infrastructure/persistence/conversation"
+	investorpersist "github.com/walry/ledger/internal/infrastructure/persistence/investor"
 	knowledgepersist "github.com/walry/ledger/internal/infrastructure/persistence/knowledge"
 	modelconfigpersist "github.com/walry/ledger/internal/infrastructure/persistence/modelconfig"
 	reportpersist "github.com/walry/ledger/internal/infrastructure/persistence/report"
@@ -75,6 +76,11 @@ func AutoMigrate(db *gorm.DB) error {
 		// coa（标准科目表，系统级配置）
 		&coapersist.AccountRow{},
 		&coapersist.AliasRow{},
+
+		// investor（行业字典是标的的外键父表，必须排在标的之前）
+		&investorpersist.IndustryRow{},
+		&investorpersist.StockRow{},
+		&investorpersist.AnalysisRunRow{},
 	)
 }
 
@@ -90,6 +96,11 @@ func CreateEffectiveFactView(db *gorm.DB) error {
 // 幂等，可安全地在每次启动时调用。
 func SeedStandardAccounts(db *gorm.DB) error {
 	return coapersist.SeedStandardAccounts(db)
+}
+
+// SeedIndustries 把内置行业字典（申万一级）写入数据库。幂等，可安全地在每次启动时调用。
+func SeedIndustries(db *gorm.DB) error {
+	return investorpersist.SeedIndustries(db)
 }
 
 // BackfillModelConfigUsage 把历史模型配置归类为对话用途，并为每个用户每个用途

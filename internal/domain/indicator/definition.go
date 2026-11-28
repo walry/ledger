@@ -185,7 +185,7 @@ func (r *Registry) checkCycles() error {
 	return nil
 }
 
-// Builtins 返回 PRD 约定的 30 个内置指标（含 4 个辅助指标）。
+// Builtins 返回内置指标：31 个可展示指标 + 4 个辅助指标（Hidden，只供表达式引用）。
 func Builtins() (*Registry, error) {
 	return NewRegistry(builtinDefinitions())
 }
@@ -268,6 +268,11 @@ func builtinDefinitions() []*Definition {
 			Code: "DEBT_RATIO", Name: "资产负债率", Category: CategorySolvency, Unit: "%", Scale: 100, Decimals: 2,
 			Expression: "safe_div(BS.LIAB.TOTAL, BS.ASSET.TOTAL)",
 			Note:       "期末值，非平均",
+		},
+		{
+			Code: "INTEREST_DEBT_EQ", Name: "有息负债/股东权益", Category: CategorySolvency, Unit: "%", Scale: 100, Decimals: 2,
+			Expression: "safe_div(INTEREST_DEBT, BS.EQ.TOTAL)",
+			Note:       "分子为有息负债（辅助指标 INTEREST_DEBT，含一年内到期与租赁负债）；分母含少数股东权益，与 ROIC 同源。债务科目全部未披露时分子按 0 计，此时会低估杠杆",
 		},
 		{
 			Code: "CURRENT_RATIO", Name: "流动比率", Category: CategorySolvency, Unit: "倍", Decimals: 2,

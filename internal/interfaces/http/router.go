@@ -11,6 +11,7 @@ import (
 	conversationapp "github.com/walry/ledger/internal/application/conversation"
 	exportapp "github.com/walry/ledger/internal/application/export"
 	indicatorapp "github.com/walry/ledger/internal/application/indicator"
+	investorapp "github.com/walry/ledger/internal/application/investor"
 	knowledgeapp "github.com/walry/ledger/internal/application/knowledge"
 	modelconfigapp "github.com/walry/ledger/internal/application/modelconfig"
 	qaapp "github.com/walry/ledger/internal/application/qa"
@@ -100,6 +101,19 @@ type Deps struct {
 	LoginUser    *userapp.LoginUserUseCase
 	GetProfile   *userapp.GetProfileUseCase
 
+	ListStocks       *investorapp.ListStocksUseCase
+	RegisterStock    *investorapp.RegisterStockUseCase
+	UpdateStock      *investorapp.UpdateStockUseCase
+	DeleteStock      *investorapp.DeleteStockUseCase
+	ListUnassigned   *investorapp.ListUnassignedUseCase
+	ListIndustries   *investorapp.ListIndustriesUseCase
+	StockOverview    *investorapp.StockOverviewUseCase
+	IndustryOverview *investorapp.IndustryOverviewUseCase
+
+	SubmitAnalysis *investorapp.SubmitAnalysisUseCase
+	GetAnalysis    *investorapp.GetAnalysisUseCase
+	ListAnalyses   *investorapp.ListAnalysesUseCase
+
 	TokenVerifier middleware.TokenVerifier
 }
 
@@ -123,6 +137,7 @@ func NewRouter(d Deps) *gin.Engine {
 	qa := NewQAHandler(d.Ask, d.AskStream)
 	analysis := NewAnalysisHandler(d.SubmitTask, d.RunTask, d.GetResult, d.ListTasks)
 	tools := NewToolHandler(d.RegisterTool, d.EnableTool, d.ListTools, d.GetTool)
+	investor := NewInvestorHandler(d.ListStocks, d.RegisterStock, d.UpdateStock, d.DeleteStock, d.ListUnassigned, d.ListIndustries, d.StockOverview, d.IndustryOverview, d.SubmitAnalysis, d.GetAnalysis, d.ListAnalyses)
 	models := NewModelConfigHandler(d.CreateModelConfig, d.UpdateModelConfig, d.ListModelConfigs, d.GetModelConfig, d.ActivateModel)
 	auth := NewAuthHandler(d.RegisterUser, d.LoginUser, d.GetProfile)
 	indicators := NewIndicatorHandler(d.ComputeIndicators, d.ListIndicatorDefs)
@@ -200,6 +215,23 @@ func NewRouter(d Deps) *gin.Engine {
 		secured.POST("/analysis/tasks", analysis.Submit)
 		secured.POST("/analysis/tasks/:id/run", analysis.Run)
 		secured.GET("/analysis/tasks/:id", analysis.Get)
+
+		// 投资者分析：标的登记、行业归类、未归类清单。
+		// 静态路径 unassigned 必须与 :code 同级共存，gin 会优先匹配静态段。
+		secured.GET("/investor/stocks", investor.ListStocks)
+		secured.GET("/investor/stocks/unassigned", investor.Unassigned)
+		secured.GET("/investor/stocks/:code/overview", investor.StockOverview)
+		secured.POST("/investor/stocks", investor.RegisterStock)
+		secured.PUT("/investor/stocks/:code", investor.UpdateStock)
+		secured.DELETE("/investor/stocks/:code", investor.DeleteStock)
+		secured.GET("/investor/industries", investor.Industries)
+		secured.GET("/investor/industries/:code/overview", investor.IndustryOverview)
+
+		// 异步分析产物。提交与复用都是这里的入口：命中同指纹的 succeeded
+		// 产物时返回 200 + reused=true，不新占一个 revision。
+		secured.POST("/investor/analyses", investor.SubmitAnalysis)
+		secured.GET("/investor/analyses", investor.ListAnalyses)
+		secured.GET("/investor/analyses/:id", investor.GetAnalysis)
 
 		secured.GET("/tools", tools.List)
 		secured.POST("/tools", tools.Register)

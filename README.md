@@ -497,6 +497,16 @@ go vet ./...          # 静态检查
 go run ./cmd/api      # 本地启动（需自行 export DATABASE_DSN 等环境变量）
 ```
 
+或用 `make` 统一入口（`make help` 查看全部目标）：
+
+```bash
+make build                       # 编译后端到 bin/ledger
+make install                     # 编译并安装到 /usr/local/bin/ledger
+make install PREFIX=$HOME/.local # 安装到用户目录，无需 sudo
+make test / make vet             # 测试 / 静态检查
+make web-build                   # 构建前端到 frontend/dist
+```
+
 前端开发见 [前端（frontend/）](#前端frontend)。
 
 代码规范与建模约束（聚合边界、端口与适配器、事件总线、SSE、检查清单等）见 [`guidance.md`](guidance.md)。

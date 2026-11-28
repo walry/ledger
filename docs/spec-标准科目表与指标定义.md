@@ -25,7 +25,7 @@
 ```
 
 - **标准科目**解决"这是什么"：94 个标准科目（其中 12 个强制执行），编码稳定、可加总性显式声明。
-- **指标**解决"怎么算"：30 个内置指标，表达式、期间类型、空值策略全部写明。
+- **指标**解决"怎么算"：31 个内置指标，表达式、期间类型、空值策略全部写明。
 
 ---
 
@@ -326,7 +326,7 @@
 
 ---
 
-## 5. 内置指标定义（30 个）
+## 5. 内置指标定义（31 个）
 
 ### 5.1 语法
 
@@ -379,11 +379,12 @@
 
 > **365 vs 360**：默认 365。若需与特定数据源对齐，通过 `days_basis` 参数配置，指标结果记录所用基准。
 
-### 5.6 偿债能力（6）
+### 5.6 偿债能力（7）
 
 | 编码 | 指标 | 表达式 | 单位 | 口径要点 |
 | --- | --- | --- | --- | --- |
 | `DEBT_RATIO` | 资产负债率 | `safe_div(BS.LIAB.TOTAL, BS.ASSET.TOTAL)` | % | 期末值，非平均 |
+| `INTEREST_DEBT_EQ` | 有息负债/股东权益 | `safe_div(INTEREST_DEBT, BS.EQ.TOTAL)` | % | 债务口径见 §5.10 的 `INTEREST_DEBT`；分母含少数股东权益，与 ROIC 同源；债务科目全部未披露时分子按 0 计（会低估杠杆） |
 | `CURRENT_RATIO` | 流动比率 | `safe_div(BS.CA.TOTAL, BS.CL.TOTAL)` | 倍 | 期末值 |
 | `QUICK_RATIO` | 速动比率 | `safe_div(BS.CA.TOTAL - BS.CA.INVENTORY, BS.CL.TOTAL)` | 倍 | **不扣预付**（简化口径），严格口径另建 `QUICK_RATIO_STRICT` |
 | `EBITDA` | 息税折旧摊销前利润 | `IS.OP.PROFIT + coalesce(IS.EXP.INTEREST, 0) + coalesce(CF.SUP.DEP_AMORT, 0)` | 元 | 以营业利润为起点（已含其他收益/投资收益），与"净利润倒推"口径不同，需在结果页注明 |
@@ -540,7 +541,7 @@ COA_TEST_DSN='postgres://ledger:change-me@127.0.0.1:5432/coa_verify?sslmode=disa
 | 94 个标准科目 + 121 条别名 | ✅ 已落库 | `internal/infrastructure/persistence/coa/accounts.yaml` |
 | 报表行 → 标准科目匹配（名称/别名，含归一化） | ✅ | `internal/domain/coa/account.go` |
 | 表达式解析与求值（四则 + 9 个白名单函数 + NULL 传播） | ✅ | `internal/domain/indicator/expr.go` |
-| 30 个内置指标 + 4 个辅助指标 | ✅ | `internal/domain/indicator/definition.go` |
+| 31 个内置指标 + 4 个辅助指标 | ✅ | `internal/domain/indicator/definition.go` |
 | 指标计算用例（单位换算、口径过滤、覆盖度） | ✅ | `internal/application/indicator/compute.go` |
 | HTTP：指标字典 / 单报告指标 | ✅ | `GET /api/indicators`、`GET /api/reports/:id/indicators` |
 | 映射确认（自动匹配 + 人工确认同一行） | ✅ | `internal/application/coa/mapping.go`、表 `report_fact_rows` |

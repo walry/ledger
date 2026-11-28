@@ -1,6 +1,9 @@
 dist/
 node_modules/
 
+# make build 产物
+bin/
+
 .env
 .env.local
 

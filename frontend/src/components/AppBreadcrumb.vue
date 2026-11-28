@@ -23,6 +23,8 @@ interface Crumb {
 const PARENT_OF: Record<string, Crumb> = {
   'report-detail': { key: 'reports', title: '企业报告', to: '/reports' },
   'agent-detail': { key: 'agents', title: '智能体', to: '/agents' },
+  'stock-analysis': { key: 'investor-stocks', title: '投资者分析', to: '/investor/stocks' },
+  'industry-analysis': { key: 'investor-stocks', title: '投资者分析', to: '/investor/stocks' },
 }
 
 const route = useRoute()

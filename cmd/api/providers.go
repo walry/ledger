@@ -22,6 +22,7 @@ import (
 	conversationapp "github.com/walry/ledger/internal/application/conversation"
 	exportapp "github.com/walry/ledger/internal/application/export"
 	indicatorapp "github.com/walry/ledger/internal/application/indicator"
+	investorapp "github.com/walry/ledger/internal/application/investor"
 	knowledgeapp "github.com/walry/ledger/internal/application/knowledge"
 	modelconfigapp "github.com/walry/ledger/internal/application/modelconfig"
 	qaapp "github.com/walry/ledger/internal/application/qa"
@@ -36,6 +37,8 @@ import (
 	convsrv "github.com/walry/ledger/internal/domain/conversation/service"
 	"github.com/walry/ledger/internal/domain/ddd"
 	indicatordomain "github.com/walry/ledger/internal/domain/indicator"
+	investordomain "github.com/walry/ledger/internal/domain/investor"
+	investorsvc "github.com/walry/ledger/internal/domain/investor/service"
 	knowledgedomain "github.com/walry/ledger/internal/domain/knowledge"
 	knowledgesvc "github.com/walry/ledger/internal/domain/knowledge/service"
 	modelconfigdomain "github.com/walry/ledger/internal/domain/modelconfig"
@@ -57,6 +60,7 @@ import (
 	"github.com/walry/ledger/internal/infrastructure/filestore"
 	infraidgen "github.com/walry/ledger/internal/infrastructure/idgen"
 	"github.com/walry/ledger/internal/infrastructure/llm"
+	"github.com/walry/ledger/internal/infrastructure/narrative"
 	"github.com/walry/ledger/internal/infrastructure/parser"
 	passwordinfra "github.com/walry/ledger/internal/infrastructure/password"
 	"github.com/walry/ledger/internal/infrastructure/persistence"
@@ -64,6 +68,7 @@ import (
 	persistenceanalysis "github.com/walry/ledger/internal/infrastructure/persistence/analysis"
 	persistencecoa "github.com/walry/ledger/internal/infrastructure/persistence/coa"
 	persistenceconversation "github.com/walry/ledger/internal/infrastructure/persistence/conversation"
+	persistenceinvestor "github.com/walry/ledger/internal/infrastructure/persistence/investor"
 	persistenceknowledge "github.com/walry/ledger/internal/infrastructure/persistence/knowledge"
 	persistencemodelconfig "github.com/walry/ledger/internal/infrastructure/persistence/modelconfig"
 	persistencereport "github.com/walry/ledger/internal/infrastructure/persistence/report"
@@ -81,13 +86,14 @@ import (
 
 // application 持有进程级资源，由 dig 构造后驱动 HTTP 服务生命周期。
 type application struct {
-	ctx          context.Context
-	stop         context.CancelFunc
-	cfg          *config.Config
-	logger       *slog.Logger
-	server       *nethttp.Server
-	worker       *job.AnalysisWorker
-	reportWorker *job.ReportWorker
+	ctx            context.Context
+	stop           context.CancelFunc
+	cfg            *config.Config
+	logger         *slog.Logger
+	server         *nethttp.Server
+	worker         *job.AnalysisWorker
+	investorWorker *job.InvestorWorker
+	reportWorker   *job.ReportWorker
 }
 
 // registerProviders 把所有依赖的构造方式注册进 dig 容器。
@@ -123,6 +129,13 @@ func registerProviders(c *dig.Container, logger *slog.Logger, ctx context.Contex
 		provideSnapshotRepository,
 		provideRowMappingRepository,
 		provideFactOverrideRepository,
+		provideReportStockRepository,
+		persistenceinvestor.NewRepository,
+		persistenceinvestor.NewIndustryRepository,
+		persistenceinvestor.NewAnalysisRepository,
+		provideInvestorStockRepository,
+		provideInvestorIndustryRepository,
+		provideInvestorAnalysisRepository,
 		persistenceknowledge.NewRepository,
 		provideKnowledgeBaseRepository,
 		provideDocumentRepository,
@@ -270,12 +283,33 @@ func registerProviders(c *dig.Container, logger *slog.Logger, ctx context.Contex
 		userapp.NewLoginUserUseCase,
 		userapp.NewGetProfileUseCase,
 
+		// 投资者分析用例
+		investorapp.NewRegisterStockUseCase,
+		investorapp.NewUpdateStockUseCase,
+		investorapp.NewDeleteStockUseCase,
+		investorapp.NewListStocksUseCase,
+		investorapp.NewListUnassignedUseCase,
+		investorapp.NewListIndustriesUseCase,
+		investorapp.NewSeriesCollector,
+		investorapp.NewStockOverviewUseCase,
+		investorapp.NewIndustryCollector,
+		investorapp.NewIndustryOverviewUseCase,
+		investorapp.NewSubmitAnalysisUseCase,
+		investorapp.NewRunAnalysisUseCase,
+		investorapp.NewGetAnalysisUseCase,
+		investorapp.NewListAnalysesUseCase,
+
+		// 解读生成器：只做一次固定提示词的补全，不走 ReAct 循环。
+		narrative.NewGenerator,
+		provideNarrativeGenerator,
+
 		// 启动副作用：事件订阅、种子数据
 		provideSubscriptions,
 		provideSeed,
 
 		// 后台任务、HTTP 接口与进程生命周期
 		provideWorker,
+		provideInvestorWorker,
 		provideReportWorker,
 		provideRouterDeps,
 		provideRouter,
@@ -323,6 +357,9 @@ func provideDB(cfg *config.Config, logger *slog.Logger) (*gorm.DB, error) {
 			return nil, err
 		}
 		if err := persistence.SeedStandardAccounts(db); err != nil {
+			return nil, err
+		}
+		if err := persistence.SeedIndustries(db); err != nil {
 			return nil, err
 		}
 		if err := persistence.BackfillModelConfigUsage(db); err != nil {
@@ -375,6 +412,10 @@ func provideFactOverrideRepository(r *persistencereport.FactOverrideRepository) 
 	return r
 }
 
+func provideReportStockRepository(r *persistencereport.Repository) reportdomain.StockRepository {
+	return r
+}
+
 func provideKnowledgeBaseRepository(store *persistenceknowledge.Repository) knowledgedomain.KnowledgeBaseRepository {
 	return store
 }
@@ -398,6 +439,22 @@ func provideModelConfigRepository(r *persistencemodelconfig.Repository) modelcon
 }
 
 func provideUserRepository(r *persistenceuser.Repository) userdomain.Repository { return r }
+
+func provideInvestorStockRepository(r *persistenceinvestor.Repository) investordomain.StockRepository {
+	return r
+}
+
+func provideInvestorIndustryRepository(
+	r *persistenceinvestor.IndustryRepository,
+) investordomain.IndustryRepository {
+	return r
+}
+
+func provideInvestorAnalysisRepository(
+	r *persistenceinvestor.AnalysisRepository,
+) investordomain.AnalysisRepository {
+	return r
+}
 
 // ---------- 技术适配器 ----------
 
@@ -711,6 +768,22 @@ func provideWorker(
 	return job.NewAnalysisWorker(run, tasks, logger)
 }
 
+func provideInvestorWorker(
+	run *investorapp.RunAnalysisUseCase,
+	runs investordomain.AnalysisRepository,
+	logger *slog.Logger,
+) *job.InvestorWorker {
+	return job.NewInvestorWorker(run, runs, logger)
+}
+
+// provideNarrativeGenerator 把基础设施实现绑定到投资者分析的领域端口。
+//
+// 走独立的 provider 而不是让用例直接依赖 *narrative.Generator：
+// 应用层只认接口，换模型接入方式时不需要改用例。
+func provideNarrativeGenerator(g *narrative.Generator) investorsvc.NarrativeGenerator {
+	return g
+}
+
 func provideReportWorker(
 	parse *reportapp.RunParseJobUseCase,
 	index *reportapp.RunIndexJobUseCase,
@@ -797,6 +870,20 @@ type routerDepsParams struct {
 	ListModelConfigs  *modelconfigapp.ListModelConfigsUseCase
 	GetModelConfig    *modelconfigapp.GetModelConfigUseCase
 	ActivateModel     *modelconfigapp.ActivateModelConfigUseCase
+
+	ListStocks     *investorapp.ListStocksUseCase
+	RegisterStock  *investorapp.RegisterStockUseCase
+	UpdateStock    *investorapp.UpdateStockUseCase
+	DeleteStock    *investorapp.DeleteStockUseCase
+	ListUnassigned *investorapp.ListUnassignedUseCase
+	ListIndustries *investorapp.ListIndustriesUseCase
+	StockOverview  *investorapp.StockOverviewUseCase
+
+	IndustryOverview *investorapp.IndustryOverviewUseCase
+
+	SubmitAnalysis *investorapp.SubmitAnalysisUseCase
+	GetAnalysis    *investorapp.GetAnalysisUseCase
+	ListAnalyses   *investorapp.ListAnalysesUseCase
 
 	RegisterUser *userapp.RegisterUserUseCase
 	LoginUser    *userapp.LoginUserUseCase
@@ -890,6 +977,17 @@ func provideRouterDeps(p routerDepsParams) httpiface.Deps {
 		ListModelConfigs:    p.ListModelConfigs,
 		GetModelConfig:      p.GetModelConfig,
 		ActivateModel:       p.ActivateModel,
+		ListStocks:          p.ListStocks,
+		RegisterStock:       p.RegisterStock,
+		UpdateStock:         p.UpdateStock,
+		DeleteStock:         p.DeleteStock,
+		ListUnassigned:      p.ListUnassigned,
+		ListIndustries:      p.ListIndustries,
+		StockOverview:       p.StockOverview,
+		IndustryOverview:    p.IndustryOverview,
+		SubmitAnalysis:      p.SubmitAnalysis,
+		GetAnalysis:         p.GetAnalysis,
+		ListAnalyses:        p.ListAnalyses,
 		RegisterUser:        p.RegisterUser,
 		LoginUser:           p.LoginUser,
 		GetProfile:          p.GetProfile,
@@ -917,19 +1015,21 @@ func provideApplication(
 	logger *slog.Logger,
 	server *nethttp.Server,
 	worker *job.AnalysisWorker,
+	investorWorker *job.InvestorWorker,
 	reportWorker *job.ReportWorker,
 	_ *eventSubscriptions,
 	_ *seedMarker,
 ) *application {
 	return &application{
 		ctx: ctx, stop: stop, cfg: cfg, logger: logger, server: server,
-		worker: worker, reportWorker: reportWorker,
+		worker: worker, investorWorker: investorWorker, reportWorker: reportWorker,
 	}
 }
 
 // Run 启动后台工作者与 HTTP 服务，并在收到退出信号后优雅关闭。
 func (a *application) Run() error {
 	a.worker.Start(a.ctx, a.cfg.AnalysisWorkers)
+	a.investorWorker.Start(a.ctx, a.cfg.InvestorWorkers)
 	a.reportWorker.Start(a.ctx, a.cfg.ReportWorkers)
 
 	go func() {

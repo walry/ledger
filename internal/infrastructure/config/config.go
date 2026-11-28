@@ -19,6 +19,7 @@ type Config struct {
 	DefaultKBID           string
 	DefaultKBName         string
 	AnalysisWorkers       int
+	InvestorWorkers       int
 	ReportWorkers         int
 	ReportJobMaxAttempts  int
 	ReportJobLeaseSeconds int
@@ -42,6 +43,7 @@ func Load() *Config {
 		DefaultKBID:           getString("DEFAULT_KB_ID", ""),
 		DefaultKBName:         getString("DEFAULT_KB_NAME", "财务报告知识库"),
 		AnalysisWorkers:       getInt("ANALYSIS_WORKERS", 2),
+		InvestorWorkers:       getInt("INVESTOR_WORKERS", 2),
 		ReportWorkers:         getInt("REPORT_WORKERS", 2),
 		ReportJobMaxAttempts:  getInt("REPORT_JOB_MAX_ATTEMPTS", 3),
 		ReportJobLeaseSeconds: getInt("REPORT_JOB_LEASE_SECONDS", 1800),

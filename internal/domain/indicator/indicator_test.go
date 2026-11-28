@@ -236,11 +236,11 @@ func TestBuiltinsLoad(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Builtins(): %v", err)
 	}
-	if got := len(reg.Visible()); got != 30 {
-		t.Errorf("visible indicators = %d, want 30", got)
+	if got := len(reg.Visible()); got != 31 {
+		t.Errorf("visible indicators = %d, want 31", got)
 	}
-	if got := len(reg.All()); got != 34 {
-		t.Errorf("all indicators = %d, want 34 (30 + 4 helper)", got)
+	if got := len(reg.All()); got != 35 {
+		t.Errorf("all indicators = %d, want 35 (31 + 4 helper)", got)
 	}
 }
 
@@ -266,4 +266,61 @@ func mustRegistry(t *testing.T, defs []*Definition) *Registry {
 		t.Fatalf("NewRegistry(): %v", err)
 	}
 	return reg
+}
+
+// 有息负债率复用 INTEREST_DEBT 的科目构成：短期借款 + 一年内到期 + 长期借款
+// + 应付债券 + 租赁负债，除以所有者权益。调用方（投资者分析）不再自己拼清单。
+func TestInterestDebtToEquity(t *testing.T) {
+	reg, err := Builtins()
+	if err != nil {
+		t.Fatalf("Builtins(): %v", err)
+	}
+	src := newFake(map[string]float64{
+		"BS.CL.SHORT_LOAN":  300,
+		"BS.CL.NCA_DUE_1Y":  50,
+		"BS.NCL.LT_LOAN":    100,
+		"BS.NCL.BOND_PAY":   40,
+		"BS.NCL.LEASE_LIAB": 10,
+		"BS.EQ.TOTAL":       1000,
+		"BS.CL.AP":          999, // 经营性负债不计入
+	}, nil)
+
+	res, ok := reg.Evaluate("INTEREST_DEBT_EQ", src)
+	if !ok {
+		t.Fatal("missing INTEREST_DEBT_EQ")
+	}
+	if res.Unit != "%" {
+		t.Errorf("unit = %s, want %%", res.Unit)
+	}
+	approx(t, res.Value, 50)
+}
+
+// 债务科目全部未披露时分子为 0：这是 INTEREST_DEBT 的 coalesce 语义，
+// 结果页要能看出「看起来零杠杆」而不是把缺失算成无值。
+func TestInterestDebtToEquityWithoutDebtLines(t *testing.T) {
+	reg, err := Builtins()
+	if err != nil {
+		t.Fatalf("Builtins(): %v", err)
+	}
+	src := newFake(map[string]float64{"BS.EQ.TOTAL": 1000}, nil)
+
+	res, ok := reg.Evaluate("INTEREST_DEBT_EQ", src)
+	if !ok {
+		t.Fatal("missing INTEREST_DEBT_EQ")
+	}
+	approx(t, res.Value, 0)
+}
+
+// 权益缺失或为零时算不出来：分母不能用 0 顶替。
+func TestInterestDebtToEquityWithoutEquity(t *testing.T) {
+	reg, err := Builtins()
+	if err != nil {
+		t.Fatalf("Builtins(): %v", err)
+	}
+	src := newFake(map[string]float64{"BS.CL.SHORT_LOAN": 300}, nil)
+
+	res, _ := reg.Evaluate("INTEREST_DEBT_EQ", src)
+	if res.Status != StatusUndefined || res.Reason != ReasonMissingAccount {
+		t.Errorf("res = %+v, want undefined/missing_account", res)
+	}
 }

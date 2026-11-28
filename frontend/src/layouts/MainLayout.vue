@@ -1,28 +1,17 @@
 <template>
   <a-layout style="min-height: 100vh">
-    <a-layout-sider v-model:collapsed="collapsed" collapsible :trigger="null">
-      <div class="brand">
-        <span v-if="!collapsed">Ledger</span>
-        <span v-else>L</span>
-      </div>
+    <a-layout-header class="header">
+      <div class="brand">Ledger</div>
+
       <a-menu
+        class="nav"
         v-model:selectedKeys="selectedKeys"
-        theme="dark"
-        mode="inline"
+        mode="horizontal"
         :items="menuItems"
         @click="onMenuClick"
       />
-    </a-layout-sider>
 
-    <a-layout>
-      <a-layout-header class="header">
-        <a-tooltip :title="collapsed ? '展开菜单' : '收起菜单'">
-          <span class="trigger" @click="collapsed = !collapsed">
-            <MenuUnfoldOutlined v-if="collapsed" />
-            <MenuFoldOutlined v-else />
-          </span>
-        </a-tooltip>
-        <AppBreadcrumb />
+      <div class="header-actions">
         <a-tooltip title="全局搜索（⌘K / Ctrl + K）">
           <a-button type="text" class="header-action" @click="searchRef?.show()">
             <SearchOutlined />
@@ -58,20 +47,24 @@
             </a-menu>
           </template>
         </a-dropdown>
-      </a-layout-header>
+      </div>
+    </a-layout-header>
 
-      <a-layout-content>
-        <div class="page">
-          <router-view />
-        </div>
-      </a-layout-content>
+    <div class="subbar">
+      <AppBreadcrumb />
+    </div>
 
-      <GlobalSearch ref="searchRef" />
+    <a-layout-content>
+      <div class="page">
+        <router-view />
+      </div>
+    </a-layout-content>
 
-      <a-layout-footer style="text-align: center" class="muted">
-        智能财务报告分析 · DDD 智能体应用
-      </a-layout-footer>
-    </a-layout>
+    <GlobalSearch ref="searchRef" />
+
+    <a-layout-footer style="text-align: center" class="muted">
+      智能财务报告分析 · DDD 智能体应用
+    </a-layout-footer>
   </a-layout>
 </template>
 
@@ -84,8 +77,7 @@ import {
   DatabaseOutlined,
   FileTextOutlined,
   FunctionOutlined,
-  MenuFoldOutlined,
-  MenuUnfoldOutlined,
+  LineChartOutlined,
   RobotOutlined,
   SearchOutlined,
   ThunderboltOutlined,
@@ -95,10 +87,10 @@ import {
 import AppBreadcrumb from '@/components/AppBreadcrumb.vue'
 import GlobalSearch from '@/components/GlobalSearch.vue'
 import { useAuthStore } from '@/stores/auth'
+
 const route = useRoute()
 const router = useRouter()
 const auth = useAuthStore()
-const collapsed = ref(false)
 const searchRef = ref<InstanceType<typeof GlobalSearch> | null>(null)
 
 const menuItems = [
@@ -107,13 +99,19 @@ const menuItems = [
   { key: '/knowledge', icon: () => h(DatabaseOutlined), label: '知识库' },
   { key: '/agents', icon: () => h(RobotOutlined), label: '智能体' },
   { key: '/analysis', icon: () => h(ThunderboltOutlined), label: '分析任务' },
+  { key: '/investor/stocks', icon: () => h(LineChartOutlined), label: '投资者分析' },
 ]
 
-const selectedKeys = ref<string[]>([route.path])
+/** 详情页归到所属菜单项，否则 /investor/stocks/:code 会让父级高亮丢失。 */
+function menuKeyOf(path: string): string {
+  return path.startsWith('/investor/') ? '/investor/stocks' : path
+}
+
+const selectedKeys = ref<string[]>([menuKeyOf(route.path)])
 watch(
   () => route.path,
   (path) => {
-    selectedKeys.value = [path]
+    selectedKeys.value = [menuKeyOf(path)]
   },
 )
 
@@ -140,29 +138,43 @@ function onUserMenuClick({ key }: { key: string }) {
 </script>
 
 <style scoped>
-.brand {
-  height: 48px;
-  margin: 8px 16px;
-  color: var(--text-inverse);
-  font-size: var(--font-size-xl);
-  font-weight: 600;
-  line-height: 48px;
-  text-align: center;
-}
-
 .header {
+  position: sticky;
+  top: 0;
+  z-index: 20;
   display: flex;
   align-items: center;
-  gap: var(--space-3);
+  gap: var(--space-6);
   height: var(--layout-header-height);
-  padding: 0 var(--space-4);
+  padding: 0 var(--space-6);
   background: var(--bg-container);
+  border-bottom: 1px solid var(--border-color);
+}
+
+.brand {
+  color: var(--color-primary);
+  font-size: var(--font-size-xl);
+  font-weight: 700;
+  letter-spacing: 0.5px;
+  white-space: nowrap;
+}
+
+.nav {
+  flex: 1;
+  min-width: 0;
+  background: transparent;
+  border-bottom: none;
   line-height: var(--layout-header-height);
 }
 
-.trigger {
-  cursor: pointer;
-  font-size: 18px;
+.nav :deep(.ant-menu-item) {
+  line-height: var(--layout-header-height);
+}
+
+.header-actions {
+  display: flex;
+  gap: var(--space-2);
+  align-items: center;
 }
 
 .header-action {
@@ -194,5 +206,14 @@ function onUserMenuClick({ key }: { key: string }) {
   overflow: hidden;
   white-space: nowrap;
   text-overflow: ellipsis;
+}
+
+.subbar {
+  display: flex;
+  align-items: center;
+  height: 40px;
+  padding: 0 var(--space-6);
+  background: var(--bg-container);
+  border-bottom: 1px solid var(--border-color-split);
 }
 </style>

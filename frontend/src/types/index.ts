@@ -904,3 +904,329 @@ export interface AccountOption {
   decimals: number
   aliases?: string[]
 }
+
+// ---------------------------------------------------------------------------
+// 投资者分析 investor
+// ---------------------------------------------------------------------------
+
+/** 标的列表项 */
+export interface StockDTO {
+  StockCode: string
+  CompanyName: string
+  /** 行业代码；未归类为空串 */
+  IndustryCode: string
+  /** 行业中文名；未归类为空串 */
+  IndustryName: string
+  Currency: string
+  Tags: string[]
+  /** 报告库里归到这只股票的已上传报告数 */
+  ReportCount: number
+  /** 最近报告期的 dim_period 标签（如 FY2024）；没有报告为空串 */
+  LatestPeriod: string
+  CreatedAt: string
+  UpdatedAt: string
+}
+
+export interface ListStocksResult {
+  Stocks: StockDTO[]
+  Total: number
+}
+
+/** 有报告但尚未登记成标的的公司 */
+export interface UnassignedDTO {
+  StockCode: string
+  CompanyName: string
+  ReportCount: number
+  LatestPeriod: string
+}
+
+export interface ListUnassignedResult {
+  Items: UnassignedDTO[]
+  Total: number
+}
+
+export interface IndustryDTO {
+  Code: string
+  Name: string
+  ParentCode: string
+  Level: number
+  /** 行业字典来源：sw / custom */
+  Standard: string
+  SortOrder: number
+  /** 该用户归到这个行业下的标的数 */
+  StockCount: number
+}
+
+export interface ListIndustriesResult {
+  Industries: IndustryDTO[]
+}
+
+/** 必填科目的映射率；MustTotal 为 0 表示没有科目清单 */
+export interface CoverageDTO {
+  MustTotal: number
+  MustMapped: number
+}
+
+/** 指标在某一点上的值；Value 为 null 时 Status 非 ok，Reason 说明原因 */
+export interface IndicatorValueDTO {
+  Value: number | null
+  Status: string
+  Reason: string
+}
+
+export interface EvidenceDTO {
+  Source: string
+  Code: string
+  Period: string
+  /** 报告级证据没有数值 */
+  Value: number | null
+}
+
+/** 派生结论；Level 为 info / warn / risk */
+export interface ConclusionDTO {
+  Code: string
+  Level: string
+  Message: string
+  Evidence: EvidenceDTO[] | null
+}
+
+/** 序列级提示；Code 为 restated / interim_only / insufficient_history 等 */
+export interface WarningDTO {
+  Code: string
+  Message: string
+}
+
+/** 被排除在序列之外的报告；Reason 为机器可读原因 */
+export interface ExcludedReportDTO {
+  ReportID: string
+  ReportName: string
+  Period: string
+  ParsedAt: string | null
+  Reason: string
+  Detail: string
+}
+
+/** 序列点：一年一个点 */
+export interface SeriesPointDTO {
+  /** 期间标签（如 FY2024），来自 dim_period */
+  Label: string
+  Year: number
+  /** fy / cumulative / quarter / instant */
+  Duration: string
+  Quarter: number
+  ReportID: string
+  Revision: number
+  ParsedAt: string
+  Healthy: boolean
+  Restated: boolean
+  Coverage: CoverageDTO
+  Indicators: Record<string, IndicatorValueDTO>
+  Amounts: Record<string, number>
+}
+
+export interface OverviewSourceDTO {
+  ReportID: string
+  Revision: number
+  Period: string
+  ParsedAt: string
+}
+
+export interface StockOverviewResult {
+  StockCode: string
+  CompanyName: string
+  IndustryCode: string
+  IndustryName: string
+  Currency: string
+  Scope: string
+  Points: SeriesPointDTO[]
+  Excluded: ExcludedReportDTO[]
+  Warnings: WarningDTO[]
+  Conclusions: ConclusionDTO[]
+  Sources: OverviewSourceDTO[]
+}
+
+/** 一个指标的分布；样本不足时后端返回 null */
+export interface DistributionDTO {
+  Count: number
+  Min: number
+  P25: number
+  Median: number
+  P75: number
+  Max: number
+  Mean: number
+}
+
+export interface PeerRankDTO {
+  StockCode: string
+  StockName: string
+  Value: number
+  /** 竞赛排名（3,3,5），不是序号 */
+  Rank: number
+  /** (n-rank)/(n-1)；n 为 1 时为 null */
+  Percentile: number | null
+}
+
+export interface IndicatorDistributionDTO {
+  Code: string
+  /** 该指标有值的样本数，可能小于 SampleSize */
+  Participants: number
+  Distribution: DistributionDTO | null
+  Ranking: PeerRankDTO[] | null
+}
+
+/** 行业规模合计（元） */
+export interface IndustryScaleDTO {
+  Revenue: number
+  NetProfit: number
+  TotalAssets: number
+}
+
+/** CR4/HHI 都是 0..1 的小数；HHI 不是万分制 */
+export interface ConcentrationDTO {
+  CR4: number
+  HHI: number
+  Members: number
+}
+
+export interface IndustryTrendPointDTO {
+  Label: string
+  Year: number
+  Members: number
+  Medians: Record<string, number>
+}
+
+export interface PeerSampleDTO {
+  StockCode: string
+  StockName: string
+  Coverage: CoverageDTO
+  Indicators: Record<string, number>
+  Amounts: Record<string, number>
+}
+
+/** 没有进入横截面的标的；Reason 为 peer 级原因 */
+export interface PeerExclusionDTO {
+  StockCode: string
+  StockName: string
+  Reason: string
+  Detail: string
+}
+
+export interface CrossSectionDTO {
+  Period: string
+  Year: number
+  Duration: string
+  SampleSize: number
+  /** Registered = SampleSize + Excluded.length，候选标的全部有交代 */
+  Registered: number
+  Samples: PeerSampleDTO[]
+  Excluded: PeerExclusionDTO[]
+  Indicators: IndicatorDistributionDTO[]
+  Scale: IndustryScaleDTO | null
+  Concentration: ConcentrationDTO | null
+  Trend: IndustryTrendPointDTO[]
+  Warnings: WarningDTO[]
+}
+
+export interface IndustryOverviewResult {
+  IndustryCode: string
+  IndustryName: string
+  Scope: string
+  Candidates: number
+  CrossSection: CrossSectionDTO
+}
+
+/** 分析产物的数值内容；个股与行业共用，行业才有 CrossSection */
+export interface AnalysisPayloadDTO {
+  Kind: string
+  Subject: string
+  SubjectName: string
+  IndustryCode: string
+  IndustryName: string
+  Scope: string
+  FromYear: number
+  ToYear: number
+  Years: number
+  Points: SeriesPointDTO[]
+  Excluded: ExcludedReportDTO[]
+  Warnings: WarningDTO[]
+  Conclusions: ConclusionDTO[]
+  CrossSection: CrossSectionDTO | null
+}
+
+export interface GetAnalysisResult {
+  AnalysisID: string
+  Kind: string
+  Subject: string
+  Revision: number
+  /** queued / running / succeeded / failed */
+  Status: string
+  Fingerprint: string
+  Payload: AnalysisPayloadDTO
+  Narrative: string
+  /** 解读失败原因（model 未配置等），不影响 Status */
+  NarrativeErr: string
+  ModelConfigID: string
+  PromptVersion: string
+  IncludeNarrative: boolean
+  CreatedAt: string
+  StartedAt: string | null
+  FinishedAt: string | null
+}
+
+/** 产物列表项：不含 payload，只有状态与区间 */
+export interface AnalysisSummaryDTO {
+  AnalysisID: string
+  Kind: string
+  Subject: string
+  SubjectName: string
+  Revision: number
+  Status: string
+  FromYear: number
+  ToYear: number
+  Years: number
+  HasNarrative: boolean
+  NarrativeErr: string
+  CreatedAt: string
+  FinishedAt: string | null
+}
+
+export interface ListAnalysesResult {
+  Analyses: AnalysisSummaryDTO[]
+  Total: number
+}
+
+/** 登记标的请求体；industryCode 留空表示暂不归类 */
+export interface RegisterStockPayload {
+  stockCode: string
+  companyName?: string
+  industryCode?: string
+  tags?: string[]
+}
+
+/** 修改标的请求体：字段缺省表示不改，空串/空数组表示清空 */
+export interface UpdateStockPayload {
+  companyName?: string
+  industryCode?: string
+  tags?: string[]
+}
+
+export interface SubmitAnalysisPayload {
+  /** stock（默认）/ industry */
+  kind?: string
+  subject: string
+  scope?: string
+  /** 仅行业分析生效；为空由后端挑样本里最常见的年报 */
+  period?: string
+  includeNarrative?: boolean
+}
+
+/** 提交结果：status 202 为新建、200 为命中已有产物 */
+export interface SubmitAnalysisResult {
+  analysisId: string
+  kind: string
+  subject: string
+  revision: number
+  status: string
+  reused: boolean
+  fingerprint: string
+}

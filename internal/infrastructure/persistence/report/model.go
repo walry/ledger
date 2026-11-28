@@ -13,7 +13,7 @@ import (
 // ReportRow is the persistence model for the FinancialReport aggregate root.
 type ReportRow struct {
 	ID                string `gorm:"column:id;primaryKey;type:text"`
-	UserID            string `gorm:"column:user_id;type:text;not null;default:'';index;uniqueIndex:ux_report_reports_user_checksum,priority:1"`
+	UserID            string `gorm:"column:user_id;type:text;not null;default:'';index;uniqueIndex:ux_report_reports_user_checksum,priority:1;index:idx_report_reports_user_stock,priority:1"`
 	Name              string `gorm:"column:name;type:text;not null"`
 	SourceFilename    string `gorm:"column:source_filename;type:text"`
 	SourceContentType string `gorm:"column:source_content_type;type:text"`
@@ -23,18 +23,24 @@ type ReportRow struct {
 	//
 	// 唯一索引带 WHERE：旧报告没有指纹（空串），若让空串参与唯一性判定，
 	// 同一个用户的历史报告会在 '' 上彼此冲突，一条都存不进去。
-	SourceChecksum string     `gorm:"column:source_checksum;type:text;not null;default:'';uniqueIndex:ux_report_reports_user_checksum,priority:2,where:source_checksum <> ''"`
-	StockCode      string     `gorm:"column:stock_code;type:text"`
-	CompanyName    string     `gorm:"column:company_name;type:text"`
-	ReportPeriod   string     `gorm:"column:report_period;type:text"`
-	Currency       string     `gorm:"column:currency;type:text"`
-	CompanySource  string     `gorm:"column:company_source;type:text"`
-	Status         string     `gorm:"column:status;type:text;not null;index"`
-	RawText        string     `gorm:"column:raw_text;type:text"`
-	FailureReason  string     `gorm:"column:failure_reason;type:text"`
-	UploadedAt     time.Time  `gorm:"column:uploaded_at;not null"`
-	ParsedAt       *time.Time `gorm:"column:parsed_at"`
-	ArchivedAt     *time.Time `gorm:"column:archived_at"`
+	SourceChecksum string `gorm:"column:source_checksum;type:text;not null;default:'';uniqueIndex:ux_report_reports_user_checksum,priority:2,where:source_checksum <> ''"`
+	StockCode      string `gorm:"column:stock_code;type:text"`
+	// StockKey 是归一化后的股票代码（如 600519.SH），由 Save 时按 ddd.StockCode 计算。
+	//
+	// 它存在的唯一理由是「按标的精确取报告」：报告中出现的是 600519 / sh600519 /
+	// 600519.XSHG 等各种写法，用 LIKE 匹配会把两家公司拼进同一条序列。
+	// 解析不出代码的报告保持空串，空串不代表同一只股票。
+	StockKey      string     `gorm:"column:stock_key;type:text;not null;default:'';index:idx_report_reports_user_stock,priority:2"`
+	CompanyName   string     `gorm:"column:company_name;type:text"`
+	ReportPeriod  string     `gorm:"column:report_period;type:text"`
+	Currency      string     `gorm:"column:currency;type:text"`
+	CompanySource string     `gorm:"column:company_source;type:text"`
+	Status        string     `gorm:"column:status;type:text;not null;index"`
+	RawText       string     `gorm:"column:raw_text;type:text"`
+	FailureReason string     `gorm:"column:failure_reason;type:text"`
+	UploadedAt    time.Time  `gorm:"column:uploaded_at;not null"`
+	ParsedAt      *time.Time `gorm:"column:parsed_at"`
+	ArchivedAt    *time.Time `gorm:"column:archived_at"`
 }
 
 // TableName pins the physical table name.
@@ -112,6 +118,7 @@ func reportToRow(r *domain.Report) *ReportRow {
 		SourceStoragePath: src.StoragePath,
 		SourceChecksum:    src.Checksum,
 		StockCode:         company.StockCode,
+		StockKey:          stockKey(company.StockCode),
 		CompanyName:       company.CompanyName,
 		ReportPeriod:      company.Period,
 		Currency:          company.Currency,
@@ -123,6 +130,15 @@ func reportToRow(r *domain.Report) *ReportRow {
 		ParsedAt:          r.ParsedAt(),
 		ArchivedAt:        r.ArchivedAt(),
 	}
+}
+
+// stockKey 把报告里的原始代码归一化；解析不出来就留空，绝不猜。
+func stockKey(raw string) string {
+	code, err := ddd.ParseStockCode(raw)
+	if err != nil {
+		return ""
+	}
+	return code.String()
 }
 
 func sectionToRow(reportID string, s *domain.Section) *SectionRow {

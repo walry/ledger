@@ -13,6 +13,7 @@ import (
 	agentdomain "github.com/walry/ledger/internal/domain/agent"
 	analysisdomain "github.com/walry/ledger/internal/domain/analysis"
 	conversationdomain "github.com/walry/ledger/internal/domain/conversation"
+	investordomain "github.com/walry/ledger/internal/domain/investor"
 	knowledgedomain "github.com/walry/ledger/internal/domain/knowledge"
 	modelconfigdomain "github.com/walry/ledger/internal/domain/modelconfig"
 	reportdomain "github.com/walry/ledger/internal/domain/report"
@@ -57,6 +58,8 @@ func isNotFound(err error) bool {
 		conversationdomain.ErrNotFound,
 		analysisdomain.ErrNotFound,
 		tooldomain.ErrNotFound,
+		investordomain.ErrNotFound,
+		investordomain.ErrAnalysisNotFound,
 		modelconfigdomain.ErrNotFound,
 		userdomain.ErrNotFound,
 	} {

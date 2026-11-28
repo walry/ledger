@@ -13,6 +13,8 @@ services:
     volumes:
       - db_data:/var/lib/postgresql/data
       - ./deploy/postgres/init:/docker-entrypoint-initdb.d:ro
+    networks:
+      - ledger
     ports:
       # 仅绑定本机，便于本地连库调试；生产环境可删除。
       - "127.0.0.1:${POSTGRES_PORT:-5432}:5432"
@@ -54,6 +56,8 @@ services:
       SQL_DSN: ${SQL_DSN:-}
     volumes:
       - uploads:/data/uploads
+    networks:
+      - ledger
     depends_on:
       db:
         # db 通过健康检查（含 initdb 脚本）后再启动 api；db 被重建时一并重启 api。
@@ -68,6 +72,8 @@ services:
     restart: unless-stopped
     ports:
       - "${WEB_PORT:-80}:80"
+    networks:
+      - ledger
     depends_on:
       api:
         condition: service_healthy
@@ -76,3 +82,17 @@ services:
 volumes:
   db_data:
   uploads:
+
+# 自定义网络：服务间用服务名互访（api 连 db:5432），与宿主机默认 bridge 隔离。
+# 名称固定，避免 compose 项目名变化导致网络重建；可用 COMPOSE_NETWORK_NAME 覆盖。
+# 若要加入已存在的网络（如与其他 compose 项目互通），改为：
+#   external: true
+#   并删掉 driver。
+networks:
+  ledger:
+    name: ${COMPOSE_NETWORK_NAME:-ledger-net}
+    driver: bridge
+    # 需要固定网段时取消注释（注意不要与宿主机/VPN 网段冲突）：
+    # ipam:
+    #   config:
+    #     - subnet: ${COMPOSE_NETWORK_SUBNET:-172.28.0.0/16}

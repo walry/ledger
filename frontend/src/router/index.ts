@@ -78,6 +78,24 @@ const routes: RouteRecordRaw[] = [
         component: () => import('@/views/modelconfigs/ModelConfigListView.vue'),
         meta: { title: '模型配置' },
       },
+      {
+        path: 'investor/stocks',
+        name: 'investor-stocks',
+        component: () => import('@/views/investor/StockListView.vue'),
+        meta: { title: '投资者分析' },
+      },
+      {
+        path: 'investor/stocks/:code',
+        name: 'stock-analysis',
+        component: () => import('@/views/investor/StockAnalysisView.vue'),
+        meta: { title: '个股分析' },
+      },
+      {
+        path: 'investor/industries',
+        name: 'industry-analysis',
+        component: () => import('@/views/investor/IndustryAnalysisView.vue'),
+        meta: { title: '行业分析' },
+      },
     ],
   },
 ]

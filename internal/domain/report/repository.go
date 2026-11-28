@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"time"
+
+	"github.com/walry/ledger/internal/domain/ddd"
 )
 
 // ErrNotFound 表示报告不存在。
@@ -44,6 +46,32 @@ type Repository interface {
 	FindByChecksum(ctx context.Context, checksum string) (*Report, error)
 	List(ctx context.Context, q ListQuery) ([]*Report, int64, error)
 	Delete(ctx context.Context, id ReportId) error
+}
+
+// StockRef 是报告库里某只股票的聚合视图，用于标的列表与未归类清单。
+type StockRef struct {
+	// Code 已归一化；stock_key 解析失败的记录不会出现在结果里。
+	Code         ddd.StockCode
+	CompanyName  string
+	ReportCount  int
+	LatestPeriod string
+}
+
+// StockRepository 是按标的维度的只读查询。
+//
+// 单独成一个端口而不是往 Repository 上加方法：这些查询只服务投资者分析，
+// 报告的上传/列表/删除没有理由因此多出三个必须实现的空方法。
+type StockRepository interface {
+	// ListByStock 返回该用户 stock_key 命中的报告，按报告期倒序。
+	//
+	// 精确匹配归一化后的代码，不做模糊搜索：600519 用 LIKE 匹配会同时命中
+	// 代码为 600519 的报告和任何名称里含这串字符的报告，拼出来的序列会串公司。
+	ListByStock(ctx context.Context, code ddd.StockCode) ([]*Report, error)
+	// ListStocks 返回该用户报告库里出现过的全部标的，按报告数倒序。
+	//
+	// 报告数、公司名、最新报告期一次聚合取回：标的列表一屏几十行，
+	// 逐个按代码再查一遍会让翻页明显变慢。
+	ListStocks(ctx context.Context) ([]StockRef, error)
 }
 
 // NoteRepository 读取附注。
