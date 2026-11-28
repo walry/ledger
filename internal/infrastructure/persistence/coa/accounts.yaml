@@ -1,0 +1,483 @@
+# 标准科目表（Chart of Accounts）种子数据
+#
+# 唯一真源：docs/spec-标准科目表与指标定义.md
+# 加载方式：internal/infrastructure/persistence/coa.SeedStandardAccounts（按 code upsert）
+#
+# 字段约定
+#   code        必填。{报表域}.{大类}.{科目}，BS/IS/CF 三种域，一经发布永不复用
+#   name        必填。标准中文名
+#   aliases     可选。报表原文中常见的等价叫法，用于映射；全局唯一，不可跨科目重复
+#   required    must（12 个强制执行）/ core / extended（默认）
+#   is_total    合计行，true 时不参与明细加总
+#   aggregatable 是否可被明细加总，合计行必须为 false
+#   sign_factor 仅用于统一"同一科目在不同公司披露正负不一致"（如累计折旧），不表达业务方向
+#   decimals    展示小数位，默认 2
+#   industries  适用行业，默认 ["*"]（通用）
+#
+# 派生字段（无需在 YAML 重复，加载时按 code 推导）
+#   statement    code 第一段
+#   category     code 第二段
+#   period_type  BS → point；IS / CF → duration
+#   direction    由 category 推导（CA/NCA=asset，CL/NCL=liability，EQ=equity，
+#                REV=revenue，COST/EXP/TAX=expense，OP/INV/FIN/SUP=cash）
+
+coa_version: "2024.1"
+
+accounts:
+  # ---------------- 资产负债表 · 流动资产 ----------------
+  - code: BS.CA.CASH
+    name: 货币资金
+    required: core
+    aliases: [现金及现金等价物, 库存现金]
+
+  - code: BS.CA.TRADING_FIN_ASSET
+    name: 交易性金融资产
+    required: core
+    aliases: [以公允价值计量且其变动计入当期损益的金融资产, 交易性金融资产净额]
+
+  - code: BS.CA.NOTE_RECV
+    name: 应收票据
+    required: core
+    aliases: [应收票据净额]
+
+  - code: BS.CA.AR
+    name: 应收账款
+    required: must
+    aliases: [应收账款净额, 应收账款账面价值, 应收账款合计, 应收款项]
+
+  - code: BS.CA.RECEIVABLE_FIN
+    name: 应收款项融资
+    aliases: [应收款项融资净额]
+
+  - code: BS.CA.PREPAY
+    name: 预付款项
+    required: core
+    aliases: [预付账款, 预付款项净额]
+
+  - code: BS.CA.OTHER_RECV
+    name: 其他应收款
+    required: core
+    aliases: [其他应收款合计, 其他应收款净额]
+
+  - code: BS.CA.INVENTORY
+    name: 存货
+    required: must
+    aliases: [存货净额, 存货账面价值, 存货合计]
+
+  - code: BS.CA.CONTRACT_ASSET
+    name: 合同资产
+    required: core
+    aliases: [合同资产净额]
+
+  - code: BS.CA.NCA_DUE_1Y
+    name: 一年内到期的非流动资产
+    aliases: [一年内到期的非流动资产净额]
+
+  - code: BS.CA.OTHER_CURRENT
+    name: 其他流动资产
+
+  - code: BS.CA.TOTAL
+    name: 流动资产合计
+    required: must
+    is_total: true
+    aggregatable: false
+
+  # ---------------- 资产负债表 · 非流动资产 ----------------
+  - code: BS.NCA.LT_EQUITY_INV
+    name: 长期股权投资
+    required: core
+    aliases: [长期股权投资净额]
+
+  - code: BS.NCA.OTHER_EQUITY_INV
+    name: 其他权益工具投资
+    aliases: [可供出售金融资产, 其他权益工具投资净额]
+
+  - code: BS.NCA.FIXED_ASSET
+    name: 固定资产
+    required: core
+    aliases: [固定资产净额, 固定资产账面价值]
+
+  - code: BS.NCA.CIP
+    name: 在建工程
+    required: core
+    aliases: [在建工程合计, 在建工程净额]
+
+  - code: BS.NCA.ROU_ASSET
+    name: 使用权资产
+    required: core
+    aliases: [使用权资产净额]
+
+  - code: BS.NCA.INTANGIBLE
+    name: 无形资产
+    required: core
+    aliases: [无形资产净额]
+
+  - code: BS.NCA.GOODWILL
+    name: 商誉
+    required: core
+    aliases: [商誉净额]
+
+  - code: BS.NCA.LT_PREPAID
+    name: 长期待摊费用
+
+  - code: BS.NCA.DEFERRED_TAX_ASSET
+    name: 递延所得税资产
+    required: core
+
+  - code: BS.NCA.OTHER_NCA
+    name: 其他非流动资产
+
+  - code: BS.NCA.TOTAL
+    name: 非流动资产合计
+    required: core
+    is_total: true
+    aggregatable: false
+
+  - code: BS.ASSET.TOTAL
+    name: 资产总计
+    required: must
+    is_total: true
+    aggregatable: false
+    aliases: [资产合计, 总资产]
+
+  # ---------------- 资产负债表 · 流动负债 ----------------
+  - code: BS.CL.SHORT_LOAN
+    name: 短期借款
+    required: must
+    aliases: [短期借款净额]
+
+  - code: BS.CL.NOTE_PAY
+    name: 应付票据
+    required: core
+    aliases: [应付票据净额]
+
+  - code: BS.CL.AP
+    name: 应付账款
+    required: must
+    aliases: [应付账款合计, 应付款项]
+
+  - code: BS.CL.CONTRACT_LIAB
+    name: 合同负债
+    required: core
+    aliases: [预收款项, 预收账款]
+
+  - code: BS.CL.PAYROLL_PAY
+    name: 应付职工薪酬
+    required: core
+    aliases: [应付工资, 应付职工薪酬合计]
+
+  - code: BS.CL.TAX_PAY
+    name: 应交税费
+    required: core
+    aliases: [应交税金, 应交税费合计]
+
+  - code: BS.CL.OTHER_PAY
+    name: 其他应付款
+    required: core
+    aliases: [其他应付款合计]
+
+  - code: BS.CL.NCA_DUE_1Y
+    name: 一年内到期的非流动负债
+    required: core
+    aliases: [一年内到期的非流动负债合计]
+
+  - code: BS.CL.OTHER_CURRENT_LIAB
+    name: 其他流动负债
+
+  - code: BS.CL.TOTAL
+    name: 流动负债合计
+    required: core
+    is_total: true
+    aggregatable: false
+
+  # ---------------- 资产负债表 · 非流动负债 ----------------
+  - code: BS.NCL.LT_LOAN
+    name: 长期借款
+    required: core
+
+  - code: BS.NCL.BOND_PAY
+    name: 应付债券
+    required: core
+    aliases: [应付债券净额]
+
+  - code: BS.NCL.LEASE_LIAB
+    name: 租赁负债
+    required: core
+
+  - code: BS.NCL.DEFERRED_TAX_LIAB
+    name: 递延所得税负债
+    required: core
+
+  - code: BS.NCL.OTHER_NCL
+    name: 其他非流动负债
+
+  - code: BS.NCL.TOTAL
+    name: 非流动负债合计
+    required: core
+    is_total: true
+    aggregatable: false
+
+  - code: BS.LIAB.TOTAL
+    name: 负债合计
+    required: core
+    is_total: true
+    aggregatable: false
+    aliases: [总负债]
+
+  # ---------------- 资产负债表 · 所有者权益 ----------------
+  - code: BS.EQ.PAID_IN
+    name: 实收资本（或股本）
+    required: core
+    aliases: [实收资本, 股本, 实收资本或股本]
+
+  - code: BS.EQ.CAP_RESERVE
+    name: 资本公积
+    required: core
+    aliases: [资本公积合计]
+
+  - code: BS.EQ.SURPLUS
+    name: 盈余公积
+    required: core
+    aliases: [盈余公积合计]
+
+  - code: BS.EQ.RETAINED
+    name: 未分配利润
+    required: core
+
+  - code: BS.EQ.MINORITY
+    name: 少数股东权益
+    required: core
+
+  - code: BS.EQ.TOTAL_PARENT
+    name: 归属于母公司所有者权益合计
+    required: must
+    aliases: [归属于母公司股东权益合计, 归属母公司所有者权益合计, 归母净资产, 归属于母公司所有者权益总计]
+
+  - code: BS.EQ.TOTAL
+    name: 所有者权益合计
+    required: core
+    aliases: [股东权益合计, 净资产, 所有者权益（或股东权益）合计]
+
+  - code: BS.LIAB_EQ.TOTAL
+    name: 负债和所有者权益总计
+    required: core
+    is_total: true
+    aggregatable: false
+    aliases: [负债和股东权益总计, 负债及所有者权益合计, 负债和所有者权益（或股东权益）总计]
+
+  # ---------------- 利润表 ----------------
+  - code: IS.REV.OPERATING
+    name: 营业收入
+    required: must
+    aliases: [营业总收入, 主营业务收入, 一、营业收入, 营业收入合计]
+
+  - code: IS.COST.OPERATING
+    name: 营业成本
+    required: must
+    aliases: [主营业务成本, 二、营业成本, 营业成本合计]
+
+  - code: IS.TAX.SURCHARGE
+    name: 税金及附加
+    required: core
+    aliases: [营业税金及附加]
+
+  - code: IS.EXP.SELLING
+    name: 销售费用
+    required: core
+    aliases: [营业费用]
+
+  - code: IS.EXP.ADMIN
+    name: 管理费用
+    required: core
+
+  - code: IS.EXP.RD
+    name: 研发费用
+    required: core
+    aliases: [研发支出, 研发费用（费用化）]
+
+  - code: IS.EXP.FINANCE
+    name: 财务费用
+    required: core
+
+  - code: IS.EXP.INTEREST
+    name: 利息费用
+    required: core
+    aliases: [其中：利息费用, 利息支出]
+
+  - code: IS.EXP.INTEREST_INC
+    name: 利息收入
+    aliases: [其中：利息收入]
+
+  - code: IS.OTHER.INCOME
+    name: 其他收益
+
+  - code: IS.INV.INCOME
+    name: 投资收益
+    required: core
+    aliases: [投资收益（损失以-号填列）, 投资收益（损失以“-”号填列）]
+
+  - code: IS.FV.CHANGE
+    name: 公允价值变动收益
+    aliases: [公允价值变动收益（损失以-号填列）]
+
+  - code: IS.IMPAIR.CREDIT
+    name: 信用减值损失
+    required: core
+    aliases: [信用减值损失（损失以-号填列）, 信用减值损失（损失以“-”号填列）]
+
+  - code: IS.IMPAIR.ASSET
+    name: 资产减值损失
+    required: core
+    aliases: [资产减值损失（损失以-号填列）, 资产减值损失（损失以“-”号填列）]
+
+  - code: IS.PROFIT.DISPOSAL
+    name: 资产处置收益
+    aliases: [资产处置收益（损失以-号填列）]
+
+  - code: IS.OP.PROFIT
+    name: 营业利润
+    required: must
+    is_total: true
+    aggregatable: false
+    aliases: [三、营业利润, 营业利润（亏损以-号填列）]
+
+  - code: IS.NONOP.INCOME
+    name: 营业外收入
+
+  - code: IS.NONOP.EXP
+    name: 营业外支出
+
+  - code: IS.PROFIT.TOTAL
+    name: 利润总额
+    required: core
+    is_total: true
+    aggregatable: false
+    aliases: [四、利润总额, 利润总额（亏损总额以-号填列）, 税前利润]
+
+  - code: IS.TAX.EXP
+    name: 所得税费用
+    required: core
+    aliases: [所得税, 所得税费用（净收益以-号填列）]
+
+  - code: IS.PROFIT.NET
+    name: 净利润
+    required: must
+    is_total: true
+    aggregatable: false
+    aliases: [五、净利润, 净利润（净亏损以-号填列）, 净利润（净亏损以“-”号填列）]
+
+  - code: IS.PROFIT.NET_PARENT
+    name: 归属于母公司股东的净利润
+    required: must
+    aliases: [归属于母公司所有者的净利润, 归母净利润, 归属于母公司股东净利润, 归属于母公司所有者的净利润（净亏损以-号填列）]
+
+  - code: IS.PROFIT.NET_MINORITY
+    name: 少数股东损益
+    required: core
+    aliases: [少数股东损益（净亏损以-号填列）]
+
+  - code: IS.PROFIT.NET_DEDUCT
+    name: 扣除非经常性损益后的净利润
+    required: core
+    aliases: [扣除非经常性损益后归属于母公司股东的净利润, 扣非净利润, 扣除非经常性损益后的归属于母公司股东的净利润, 扣除非经常性损益后归属于母公司所有者的净利润]
+
+  - code: IS.EPS.BASIC
+    name: 基本每股收益
+    decimals: 4
+    aliases: [基本每股收益（元/股）, 基本每股收益（元／股）]
+
+  # ---------------- 现金流量表 · 经营活动 ----------------
+  - code: CF.OP.SALES_CASH
+    name: 销售商品、提供劳务收到的现金
+    required: core
+
+  - code: CF.OP.TAX_REFUND
+    name: 收到的税费返还
+
+  - code: CF.OP.OTHER_RECEIPT
+    name: 收到其他与经营活动有关的现金
+
+  - code: CF.OP.GOODS_CASH
+    name: 购买商品、接受劳务支付的现金
+    required: core
+
+  - code: CF.OP.STAFF_CASH
+    name: 支付给职工以及为职工支付的现金
+    required: core
+
+  - code: CF.OP.TAX_PAID
+    name: 支付的各项税费
+    required: core
+
+  - code: CF.OP.OTHER_PAID
+    name: 支付其他与经营活动有关的现金
+
+  - code: CF.OP.NET
+    name: 经营活动产生的现金流量净额
+    required: core
+    is_total: true
+    aggregatable: false
+    aliases: [经营活动产生的现金流量净额（净流出以-号填列）, 一、经营活动产生的现金流量净额]
+
+  # ---------------- 现金流量表 · 投资活动 ----------------
+  - code: CF.INV.CAPEX
+    name: 购建固定资产、无形资产和其他长期资产支付的现金
+    required: core
+    aliases: [购建固定资产、无形资产和其他长期资产所支付的现金]
+
+  - code: CF.INV.DISPOSAL
+    name: 处置固定资产、无形资产和其他长期资产收回的现金净额
+    required: core
+    aliases: [处置固定资产、无形资产和其他长期资产所收回的现金净额]
+
+  - code: CF.INV.INVEST_CASH
+    name: 投资支付的现金
+
+  - code: CF.INV.NET
+    name: 投资活动产生的现金流量净额
+    required: core
+    is_total: true
+    aggregatable: false
+    aliases: [二、投资活动产生的现金流量净额, 投资活动产生的现金流量净额（净流出以-号填列）]
+
+  # ---------------- 现金流量表 · 筹资活动 ----------------
+  - code: CF.FIN.BORROW
+    name: 取得借款收到的现金
+    required: core
+
+  - code: CF.FIN.REPAY
+    name: 偿还债务支付的现金
+    required: core
+
+  - code: CF.FIN.DIV_INT_PAID
+    name: 分配股利、利润或偿付利息支付的现金
+    required: core
+
+  - code: CF.FIN.NET
+    name: 筹资活动产生的现金流量净额
+    required: core
+    is_total: true
+    aggregatable: false
+    aliases: [三、筹资活动产生的现金流量净额, 筹资活动产生的现金流量净额（净流出以-号填列）]
+
+  # ---------------- 现金流量表 · 汇总与补充资料 ----------------
+  - code: CF.SUP.EXCHANGE
+    name: 汇率变动对现金及现金等价物的影响
+    aliases: [汇率变动对现金的影响]
+
+  - code: CF.SUP.NET_INCREASE
+    name: 现金及现金等价物净增加额
+    required: core
+    is_total: true
+    aggregatable: false
+    aliases: [现金及现金等价物净增加额（减少以-号填列）, 五、现金及现金等价物净增加额]
+
+  - code: CF.SUP.DEP_AMORT
+    name: 折旧与摊销合计
+    required: core
+    aliases: [固定资产折旧、油气资产折耗、生产性生物资产折旧, 固定资产折旧, 资产折旧摊销, 无形资产摊销]
+
+  - code: CF.SUP.NET_PROFIT
+    name: 净利润（补充资料）
+    required: core
+    aliases: [补充资料净利润, 将净利润调节为经营活动现金流量：净利润, 现金流量表补充资料净利润]

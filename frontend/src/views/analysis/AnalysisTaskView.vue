@@ -6,31 +6,43 @@
     </PageHeader>
 
     <a-card>
-      <a-table
-        :columns="columns"
-        :data-source="rows"
+      <AsyncState
         :loading="loading"
-        :pagination="pagination"
-        row-key="TaskID"
-        @change="onTableChange"
+        :error="loadError"
+        :empty="!rows.length"
+        variant="table"
+        empty-text="暂无分析任务"
+        @retry="load"
       >
-        <template #bodyCell="{ column, record }">
-          <template v-if="column.key === 'Status'">
-            <StatusTag :status="record.Status" />
+        <DataTable
+          :columns="columns"
+          :data-source="rows"
+          :pagination="pagination"
+          row-key="TaskID"
+          @change="onTableChange"
+        >
+          <template #bodyCell="{ column, record }">
+            <template v-if="column.key === 'Status'">
+              <StatusTag :status="record.Status" />
+            </template>
+            <template v-else-if="column.key === 'CreatedAt'">
+              {{ formatDateTime(record.CreatedAt) }}
+            </template>
+            <template v-else-if="column.key === 'actions'">
+              <a-space>
+                <a-button
+                  size="small"
+                  :disabled="record.Status === 'running'"
+                  @click="run(record.TaskID)"
+                >
+                  执行
+                </a-button>
+                <a-button size="small" @click="viewResult(record.TaskID)">结果</a-button>
+              </a-space>
+            </template>
           </template>
-          <template v-else-if="column.key === 'CreatedAt'">
-            {{ formatDateTime(record.CreatedAt) }}
-          </template>
-          <template v-else-if="column.key === 'actions'">
-            <a-space>
-              <a-button size="small" :disabled="record.Status === 'running'" @click="run(record.TaskID)">
-                执行
-              </a-button>
-              <a-button size="small" @click="viewResult(record.TaskID)">结果</a-button>
-            </a-space>
-          </template>
-        </template>
-      </a-table>
+        </DataTable>
+      </AsyncState>
     </a-card>
 
     <a-modal v-model:open="submitOpen" title="提交分析任务" :confirm-loading="submitting" @ok="submit">
@@ -86,8 +98,11 @@ import { computed, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
 
 import { analysisApi } from '@/api/analysis'
 import { reportsApi } from '@/api/reports'
+import AsyncState from '@/components/AsyncState.vue'
+import DataTable from '@/components/DataTable.vue'
 import PageHeader from '@/components/PageHeader.vue'
 import StatusTag from '@/components/StatusTag.vue'
+import { COL_WIDTH, tablePagination } from '@/design/table'
 import { useAgentsStore } from '@/stores/agents'
 import type { AnalysisResult, AnalysisTaskSummary } from '@/types'
 import { formatDateTime } from '@/utils/format'
@@ -95,24 +110,22 @@ import { formatDateTime } from '@/utils/format'
 const agentStore = useAgentsStore()
 
 const columns = [
-  { title: '标题', dataIndex: 'Title', key: 'Title' },
-  { title: '状态', dataIndex: 'Status', key: 'Status', width: 110 },
-  { title: '会话', dataIndex: 'ConversationID', key: 'ConversationID' },
-  { title: '创建时间', dataIndex: 'CreatedAt', key: 'CreatedAt', width: 180 },
+  { title: '标题', dataIndex: 'Title', key: 'Title', width: COL_WIDTH.nameWide, ellipsis: true },
+  { title: '状态', dataIndex: 'Status', key: 'Status', width: COL_WIDTH.status },
+  { title: '会话', dataIndex: 'ConversationID', key: 'ConversationID', width: 220, ellipsis: true },
+  { title: '创建时间', dataIndex: 'CreatedAt', key: 'CreatedAt', width: COL_WIDTH.time },
   { title: '操作', key: 'actions', width: 160 },
 ]
 
 const rows = ref<AnalysisTaskSummary[]>([])
 const loading = ref(false)
+const loadError = ref('')
 const total = ref(0)
 const query = reactive({ offset: 0, limit: 10 })
 
-const pagination = computed(() => ({
-  current: Math.floor(query.offset / query.limit) + 1,
-  pageSize: query.limit,
-  total: total.value,
-  showSizeChanger: true,
-}))
+const pagination = computed(() =>
+  tablePagination(total.value, Math.floor(query.offset / query.limit) + 1, query.limit),
+)
 
 const agentOptions = computed(() =>
   agentStore.items.map((a) => ({ label: `${a.Name}（v${a.Version}）`, value: a.AgentID })),
@@ -121,10 +134,13 @@ const reportOptions = ref<{ label: string; value: string }[]>([])
 
 async function load() {
   loading.value = true
+  loadError.value = ''
   try {
     const res = await analysisApi.list({ offset: query.offset, limit: query.limit })
     rows.value = res.Tasks ?? []
     total.value = res.Total ?? 0
+  } catch (e) {
+    loadError.value = e instanceof Error ? e.message : '加载失败'
   } finally {
     loading.value = false
   }

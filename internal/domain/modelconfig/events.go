@@ -10,6 +10,7 @@ import (
 type ModelConfigCreated struct {
 	ConfigID ModelConfigId
 	Name     string
+	Usage    Usage
 	Provider ProviderType
 	Occurred time.Time
 }
@@ -45,6 +46,20 @@ func (ModelConfigEnabledChanged) EventName() string { return "ModelConfigEnabled
 // OccurredAt 实现 ddd.DomainEvent。
 func (e ModelConfigEnabledChanged) OccurredAt() time.Time { return e.Occurred }
 
+// ModelConfigActivated 生效配置变化。
+type ModelConfigActivated struct {
+	ConfigID ModelConfigId
+	Usage    Usage
+	Occurred time.Time
+}
+
+// EventName 实现 ddd.DomainEvent。
+func (ModelConfigActivated) EventName() string { return "ModelConfigActivated" }
+
+// OccurredAt 实现 ddd.DomainEvent。
+func (e ModelConfigActivated) OccurredAt() time.Time { return e.Occurred }
+
 var _ ddd.DomainEvent = ModelConfigCreated{}
 var _ ddd.DomainEvent = ModelConfigUpdated{}
 var _ ddd.DomainEvent = ModelConfigEnabledChanged{}
+var _ ddd.DomainEvent = ModelConfigActivated{}

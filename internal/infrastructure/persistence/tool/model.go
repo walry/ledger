@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"time"
 
+	"github.com/walry/ledger/internal/domain/ddd"
 	domain "github.com/walry/ledger/internal/domain/tool"
 )
 
@@ -13,7 +14,8 @@ import (
 // the source descriptor are stored as JSONB columns.
 type ToolRow struct {
 	ID          string    `gorm:"column:id;primaryKey;type:text"`
-	Name        string    `gorm:"column:name;type:text;not null;uniqueIndex:ux_tools_name"`
+	UserID      string    `gorm:"column:user_id;type:text;not null;default:'';uniqueIndex:ux_tools_user_name,priority:1"`
+	Name        string    `gorm:"column:name;type:text;not null;uniqueIndex:ux_tools_user_name,priority:2"`
 	Description string    `gorm:"column:description;type:text"`
 	Schema      []byte    `gorm:"column:schema;type:jsonb"`
 	SourceKind  string    `gorm:"column:source_kind;type:text"`
@@ -71,6 +73,7 @@ func toolToRow(t *domain.Tool) *ToolRow {
 	}
 	return &ToolRow{
 		ID:          t.ID().String(),
+		UserID:      t.OwnerID().String(),
 		Name:        t.Name(),
 		Description: t.Description(),
 		Schema:      marshalJSON(t.Schema(), `{"type":"object"}`),
@@ -96,7 +99,7 @@ func toolFromRow(row *ToolRow) *domain.Tool {
 		handler = domain.HandlerRef{}
 	}
 	return domain.RehydrateTool(
-		domain.ToolId(row.ID), row.Name, row.Description, schemaFromJSON(row.Schema), source,
+		domain.ToolId(row.ID), ddd.OwnerID(row.UserID), row.Name, row.Description, schemaFromJSON(row.Schema), source,
 		handler, row.Enabled, row.Version, time.Duration(row.TimeoutNS), row.CreatedAt, row.UpdatedAt,
 	)
 }

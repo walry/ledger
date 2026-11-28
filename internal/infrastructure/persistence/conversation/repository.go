@@ -9,6 +9,7 @@ import (
 
 	"github.com/walry/ledger/internal/domain/agent"
 	domain "github.com/walry/ledger/internal/domain/conversation"
+	"github.com/walry/ledger/internal/domain/ddd"
 )
 
 // Repository is the GORM-backed implementation of conversation.Repository.
@@ -25,6 +26,13 @@ var _ domain.Repository = (*Repository)(nil)
 func (r *Repository) Save(ctx context.Context, c *domain.Conversation) error {
 	if c == nil {
 		return errors.New("conversation: nil aggregate")
+	}
+	owner, err := ddd.RequireOwner(ctx)
+	if err != nil {
+		return err
+	}
+	if c.OwnerID() != owner {
+		return errors.New("conversation: owner mismatch")
 	}
 	return r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		root := conversationToRow(c)
@@ -60,8 +68,14 @@ func (r *Repository) Save(ctx context.Context, c *domain.Conversation) error {
 
 // FindByID loads a conversation with its turns and messages.
 func (r *Repository) FindByID(ctx context.Context, id domain.ConversationId) (*domain.Conversation, error) {
+	owner, err := ddd.RequireOwner(ctx)
+	if err != nil {
+		return nil, err
+	}
 	var row ConversationRow
-	err := r.db.WithContext(ctx).Where("id = ?", id.String()).First(&row).Error
+	err = r.db.WithContext(ctx).
+		Where("id = ? AND user_id = ?", id.String(), owner.String()).
+		First(&row).Error
 	if errors.Is(err, gorm.ErrRecordNotFound) {
 		return nil, domain.ErrNotFound
 	}
@@ -77,19 +91,34 @@ func (r *Repository) FindByID(ctx context.Context, id domain.ConversationId) (*d
 
 // ListByAgent returns conversations of an agent plus the total count.
 func (r *Repository) ListByAgent(ctx context.Context, agentID agent.AgentId, offset, limit int) ([]*domain.Conversation, int64, error) {
-	scope := r.db.WithContext(ctx).Model(&ConversationRow{}).Where("agent_id = ?", agentID.String())
+	owner, err := ddd.RequireOwner(ctx)
+	if err != nil {
+		return nil, 0, err
+	}
+	scope := r.db.WithContext(ctx).Model(&ConversationRow{}).
+		Where("agent_id = ? AND user_id = ?", agentID.String(), owner.String())
 	return r.list(ctx, scope, offset, limit)
 }
 
 // List returns all conversations plus the total count.
 func (r *Repository) List(ctx context.Context, offset, limit int) ([]*domain.Conversation, int64, error) {
-	scope := r.db.WithContext(ctx).Model(&ConversationRow{})
+	owner, err := ddd.RequireOwner(ctx)
+	if err != nil {
+		return nil, 0, err
+	}
+	scope := r.db.WithContext(ctx).Model(&ConversationRow{}).Where("user_id = ?", owner.String())
 	return r.list(ctx, scope, offset, limit)
 }
 
 // Delete removes a conversation and (via cascade) its turns and messages.
 func (r *Repository) Delete(ctx context.Context, id domain.ConversationId) error {
-	return r.db.WithContext(ctx).Where("id = ?", id.String()).Delete(&ConversationRow{}).Error
+	owner, err := ddd.RequireOwner(ctx)
+	if err != nil {
+		return err
+	}
+	return r.db.WithContext(ctx).
+		Where("id = ? AND user_id = ?", id.String(), owner.String()).
+		Delete(&ConversationRow{}).Error
 }
 
 func (r *Repository) list(ctx context.Context, scope *gorm.DB, offset, limit int) ([]*domain.Conversation, int64, error) {

@@ -26,9 +26,9 @@ func (s Status) Valid() bool {
 	}
 }
 
-// CanParse 判断当前状态是否允许开始解析。
+// CanParse 判断当前状态是否允许开始解析（已解析的报告允许重新解析）。
 func (s Status) CanParse() bool {
-	return s == StatusUploaded || s == StatusFailed
+	return s == StatusUploaded || s == StatusParsed || s == StatusFailed
 }
 
 // CanArchive 判断当前状态是否允许归档。

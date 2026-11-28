@@ -10,14 +10,18 @@ import (
 
 // AgentHandler 处理智能体配置相关请求。
 type AgentHandler struct {
-	createDraft *agentapp.CreateDraftUseCase
-	addSkill    *agentapp.AddSkillUseCase
-	bindTool    *agentapp.BindToolUseCase
-	publish     *agentapp.PublishUseCase
-	newVersion  *agentapp.NewVersionUseCase
-	rollback    *agentapp.RollbackUseCase
-	list        *agentapp.ListAgentsUseCase
-	get         *agentapp.GetAgentUseCase
+	createDraft  *agentapp.CreateDraftUseCase
+	addSkill     *agentapp.AddSkillUseCase
+	bindTool     *agentapp.BindToolUseCase
+	publish      *agentapp.PublishUseCase
+	newVersion   *agentapp.NewVersionUseCase
+	rollback     *agentapp.RollbackUseCase
+	list         *agentapp.ListAgentsUseCase
+	get          *agentapp.GetAgentUseCase
+	remove       *agentapp.DeleteAgentUseCase
+	updatePrompt *agentapp.UpdateSystemPromptUseCase
+	removeSkill  *agentapp.RemoveSkillUseCase
+	unbindTool   *agentapp.UnbindToolUseCase
 }
 
 // NewAgentHandler 创建处理器。
@@ -30,11 +34,16 @@ func NewAgentHandler(
 	rollback *agentapp.RollbackUseCase,
 	list *agentapp.ListAgentsUseCase,
 	get *agentapp.GetAgentUseCase,
+	remove *agentapp.DeleteAgentUseCase,
+	updatePrompt *agentapp.UpdateSystemPromptUseCase,
+	removeSkill *agentapp.RemoveSkillUseCase,
+	unbindTool *agentapp.UnbindToolUseCase,
 ) *AgentHandler {
 	return &AgentHandler{
 		createDraft: createDraft, addSkill: addSkill, bindTool: bindTool,
 		publish: publish, newVersion: newVersion, rollback: rollback,
-		list: list, get: get,
+		list: list, get: get, remove: remove,
+		updatePrompt: updatePrompt, removeSkill: removeSkill, unbindTool: unbindTool,
 	}
 }
 
@@ -59,6 +68,15 @@ func (h *AgentHandler) Get(c *gin.Context) {
 		return
 	}
 	respond(c, nethttp.StatusOK, res)
+}
+
+// Delete 删除自定义智能体（系统内置智能体不可删除）。
+func (h *AgentHandler) Delete(c *gin.Context) {
+	if err := h.remove.Execute(c.Request.Context(), agentapp.DeleteAgentCommand{AgentID: c.Param("id")}); err != nil {
+		respondError(c, err)
+		return
+	}
+	respond(c, nethttp.StatusOK, gin.H{"agentId": c.Param("id")})
 }
 
 type createAgentRequest struct {
@@ -92,6 +110,51 @@ func (h *AgentHandler) CreateDraft(c *gin.Context) {
 		return
 	}
 	respondCreated(c, gin.H{"agentId": res.AgentID, "version": res.Version})
+}
+
+type updateSystemPromptRequest struct {
+	SystemPrompt string `json:"systemPrompt" binding:"required"`
+}
+
+// UpdateSystemPrompt 编辑草稿智能体的系统提示词。
+func (h *AgentHandler) UpdateSystemPrompt(c *gin.Context) {
+	var req updateSystemPromptRequest
+	if err := c.ShouldBindJSON(&req); err != nil {
+		respondBindError(c, err)
+		return
+	}
+	res, err := h.updatePrompt.Execute(c.Request.Context(), agentapp.UpdateSystemPromptCommand{
+		AgentID: c.Param("id"), SystemPrompt: req.SystemPrompt,
+	})
+	if err != nil {
+		respondError(c, err)
+		return
+	}
+	respond(c, nethttp.StatusOK, gin.H{"agentId": res.AgentID})
+}
+
+// RemoveSkill 解绑技能。
+func (h *AgentHandler) RemoveSkill(c *gin.Context) {
+	res, err := h.removeSkill.Execute(c.Request.Context(), agentapp.RemoveSkillCommand{
+		AgentID: c.Param("id"), SkillID: c.Param("skillId"),
+	})
+	if err != nil {
+		respondError(c, err)
+		return
+	}
+	respond(c, nethttp.StatusOK, gin.H{"agentId": res.AgentID})
+}
+
+// UnbindTool 解绑工具。
+func (h *AgentHandler) UnbindTool(c *gin.Context) {
+	res, err := h.unbindTool.Execute(c.Request.Context(), agentapp.UnbindToolCommand{
+		AgentID: c.Param("id"), ToolID: c.Param("toolId"),
+	})
+	if err != nil {
+		respondError(c, err)
+		return
+	}
+	respond(c, nethttp.StatusOK, gin.H{"agentId": res.AgentID})
 }
 
 type addSkillRequest struct {

@@ -4,6 +4,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/walry/ledger/internal/domain/ddd"
 	modelconfigdomain "github.com/walry/ledger/internal/domain/modelconfig"
 	tooldomain "github.com/walry/ledger/internal/domain/tool"
 	"github.com/walry/ledger/pkg/clock"
@@ -24,7 +25,7 @@ func newDraft(t *testing.T, now time.Time) *Agent {
 		t.Fatalf("ref: %v", err)
 	}
 	ctx, _ := NewAgentContext(nil, 5, 4)
-	a, err := NewAgent(NewAgentId("agent-1"), "助手", "desc", prompt, ref, ctx, now)
+	a, err := NewAgent(NewAgentId("agent-1"), ddd.OwnerID("user-1"), "助手", "desc", prompt, ref, ctx, now)
 	if err != nil {
 		t.Fatalf("new agent: %v", err)
 	}
@@ -56,6 +57,13 @@ func TestAgentPublishFreezesConfiguration(t *testing.T) {
 	}
 
 	// 发布后不可编辑
+	prompt, _ := NewSystemPrompt("改过的提示词")
+	if err := a.UpdateSystemPrompt(prompt, now); err == nil {
+		t.Fatalf("expected published agent to reject prompt update")
+	}
+	if err := a.RemoveSkill("skill-1", now); err == nil {
+		t.Fatalf("expected published agent to reject skill removal")
+	}
 	if err := a.AddSkill(skill, now); err == nil {
 		t.Fatalf("expected published agent to reject edits")
 	}
@@ -98,6 +106,45 @@ func TestFactoryNewVersionCopiesConfiguration(t *testing.T) {
 	}
 	if events := next.PullEvents(); len(events) != 1 {
 		t.Fatalf("expected exactly the AgentCreated event, got %d", len(events))
+	}
+}
+
+func TestNewSystemAgentIsSystemAndPublishable(t *testing.T) {
+	now := time.Date(2026, 3, 3, 9, 0, 0, 0, time.UTC)
+	prompt, err := NewSystemPrompt("你是内置问答助手。")
+	if err != nil {
+		t.Fatalf("prompt: %v", err)
+	}
+	actx, _ := NewAgentContext(nil, 4, 5)
+	a, err := NewSystemAgent(NewAgentId("agent-builtin-qa"), "财务报告问答助手", "desc", prompt, actx, now)
+	if err != nil {
+		t.Fatalf("new system agent: %v", err)
+	}
+	if !a.IsSystem() {
+		t.Error("system agent should report IsSystem()=true")
+	}
+	if !a.OwnerID().IsZero() {
+		t.Errorf("system agent owner = %q, want empty", a.OwnerID())
+	}
+	if a.Status() != StatusDraft {
+		t.Errorf("status = %s, want draft before publish", a.Status())
+	}
+	if !a.ModelRef().IsZero() {
+		t.Errorf("system agent should not bind a model config, got %+v", a.ModelRef())
+	}
+
+	binding, _ := NewToolBinding(tooldomain.NewToolId("tool-calc"), 1, nil)
+	if err := a.BindTool(binding, now); err != nil {
+		t.Fatalf("bind tool: %v", err)
+	}
+	if err := a.Publish(now); err != nil {
+		t.Fatalf("publish: %v", err)
+	}
+	if a.Status() != StatusPublished {
+		t.Errorf("status = %s, want published", a.Status())
+	}
+	if got := a.EnabledToolIDs(); len(got) != 1 {
+		t.Errorf("enabled tools = %v, want 1", got)
 	}
 }
 

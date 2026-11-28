@@ -13,16 +13,19 @@ import (
 	agentdomain "github.com/walry/ledger/internal/domain/agent"
 	analysisdomain "github.com/walry/ledger/internal/domain/analysis"
 	conversationdomain "github.com/walry/ledger/internal/domain/conversation"
+	investordomain "github.com/walry/ledger/internal/domain/investor"
 	knowledgedomain "github.com/walry/ledger/internal/domain/knowledge"
 	modelconfigdomain "github.com/walry/ledger/internal/domain/modelconfig"
 	reportdomain "github.com/walry/ledger/internal/domain/report"
 	tooldomain "github.com/walry/ledger/internal/domain/tool"
+	userdomain "github.com/walry/ledger/internal/domain/user"
 )
 
 // FileStore 是接口层需要的最小文件存储能力（由基础设施层实现）。
 type FileStore interface {
 	Save(ctx context.Context, name string, data []byte) (string, error)
 	Load(ctx context.Context, path string) ([]byte, error)
+	Delete(ctx context.Context, path string) error
 }
 
 func respond(c *gin.Context, status int, data any) {
@@ -55,7 +58,10 @@ func isNotFound(err error) bool {
 		conversationdomain.ErrNotFound,
 		analysisdomain.ErrNotFound,
 		tooldomain.ErrNotFound,
+		investordomain.ErrNotFound,
+		investordomain.ErrAnalysisNotFound,
 		modelconfigdomain.ErrNotFound,
+		userdomain.ErrNotFound,
 	} {
 		if errors.Is(err, sentinel) {
 			return true

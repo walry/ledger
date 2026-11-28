@@ -8,6 +8,7 @@ import (
 
 	agentdomain "github.com/walry/ledger/internal/domain/agent"
 	conversationdomain "github.com/walry/ledger/internal/domain/conversation"
+	"github.com/walry/ledger/internal/domain/ddd"
 	modelconfigdomain "github.com/walry/ledger/internal/domain/modelconfig"
 	tooldomain "github.com/walry/ledger/internal/domain/tool"
 	"github.com/walry/ledger/pkg/clock"
@@ -138,7 +139,15 @@ func (r *memModelRepo) FindByID(_ context.Context, id modelconfigdomain.ModelCon
 	}
 	return c, nil
 }
-func (r *memModelRepo) List(context.Context, int, int) ([]*modelconfigdomain.ModelConfig, int64, error) {
+func (r *memModelRepo) FindActive(_ context.Context, usage modelconfigdomain.Usage) (*modelconfigdomain.ModelConfig, error) {
+	for _, c := range r.m {
+		if c.Usage() == usage && c.Active() {
+			return c, nil
+		}
+	}
+	return nil, modelconfigdomain.ErrNoActive
+}
+func (r *memModelRepo) List(context.Context, modelconfigdomain.Usage, int, int) ([]*modelconfigdomain.ModelConfig, int64, error) {
 	return nil, 0, nil
 }
 func (r *memModelRepo) Delete(context.Context, modelconfigdomain.ModelConfigId) error { return nil }
@@ -187,13 +196,13 @@ func (c *scriptedClient) Invoke(_ context.Context, _ modelconfigdomain.Request) 
 			ToolCalls: []modelconfigdomain.ToolCall{
 				{ID: "call-1", Name: "calculator", Arguments: `{"expression":"6*7"}`},
 			},
-			Usage: modelconfigdomain.Usage{PromptTokens: 10, CompletionTokens: 5, TotalTokens: 15},
+			Usage: modelconfigdomain.TokenUsage{PromptTokens: 10, CompletionTokens: 5, TotalTokens: 15},
 		}, nil
 	}
 	return modelconfigdomain.Response{
 		Content:      "营业收入为 42 万元。",
 		FinishReason: "stop",
-		Usage:        modelconfigdomain.Usage{PromptTokens: 20, CompletionTokens: 8, TotalTokens: 28},
+		Usage:        modelconfigdomain.TokenUsage{PromptTokens: 20, CompletionTokens: 8, TotalTokens: 28},
 	}, nil
 }
 
@@ -212,7 +221,7 @@ func (c *scriptedClient) Stream(ctx context.Context, _ modelconfigdomain.Request
 		for _, d := range []string{"营业收入", "为 42", " 万元。"} {
 			ch <- modelconfigdomain.Chunk{Delta: d}
 		}
-		ch <- modelconfigdomain.Chunk{Done: true, Usage: &modelconfigdomain.Usage{TotalTokens: 30}}
+		ch <- modelconfigdomain.Chunk{Done: true, Usage: &modelconfigdomain.TokenUsage{TotalTokens: 30}}
 	}()
 	return ch, nil
 }
@@ -257,8 +266,9 @@ func newFixture(t *testing.T, streaming bool) *fixture {
 
 	// 模型配置
 	mc, err := modelconfigdomain.NewModelConfig(
-		modelconfigdomain.NewModelConfigId("mc-1"), "test", modelconfigdomain.ProviderOpenAI,
-		"http://localhost", "key", "gpt-test", modelconfigdomain.DefaultParameters(), now)
+		modelconfigdomain.NewModelConfigId("mc-1"), ddd.OwnerID("user-1"), "test",
+		modelconfigdomain.UsageChat, modelconfigdomain.ProviderOpenAI,
+		"http://localhost", "key", "gpt-test", 0, modelconfigdomain.DefaultParameters(), now)
 	if err != nil {
 		t.Fatalf("model config: %v", err)
 	}
@@ -272,7 +282,7 @@ func newFixture(t *testing.T, streaming bool) *fixture {
 	}, "expression")
 	src, _ := tooldomain.NewToolSource(tooldomain.SourceBuiltin, "", nil)
 	href, _ := tooldomain.NewHandlerRef("calculator")
-	toolAgg, err := tooldomain.NewTool(tooldomain.NewToolId("tool-1"), "calculator", "计算", toolSchema, src, href, 5*time.Second, now)
+	toolAgg, err := tooldomain.NewTool(tooldomain.NewToolId("tool-1"), ddd.OwnerID("user-1"), "calculator", "计算", toolSchema, src, href, 5*time.Second, now)
 	if err != nil {
 		t.Fatalf("tool: %v", err)
 	}
@@ -284,7 +294,7 @@ func newFixture(t *testing.T, streaming bool) *fixture {
 	prompt, _ := agentdomain.NewSystemPrompt("你是财报分析助手。")
 	ref, _ := agentdomain.NewModelConfigRef(mc.ID(), mc.Model(), mc.Provider())
 	actx, _ := agentdomain.NewAgentContext(nil, 4, 3)
-	agentAgg, err := agentdomain.NewAgent(agentdomain.NewAgentId("agent-1"), "财报助手", "", prompt, ref, actx, now)
+	agentAgg, err := agentdomain.NewAgent(agentdomain.NewAgentId("agent-1"), ddd.OwnerID("user-1"), "财报助手", "", prompt, ref, actx, now)
 	if err != nil {
 		t.Fatalf("agent: %v", err)
 	}
@@ -301,7 +311,7 @@ func newFixture(t *testing.T, streaming bool) *fixture {
 	}
 
 	// 会话
-	conv, err := conversationdomain.NewConversation(conversationdomain.NewConversationId("conv-1"), "测试会话", agentAgg.ID(), agentAgg.Version(), now)
+	conv, err := conversationdomain.NewConversation(conversationdomain.NewConversationId("conv-1"), ddd.OwnerID("user-1"), "测试会话", agentAgg.ID(), agentAgg.Version(), now)
 	if err != nil {
 		t.Fatalf("conversation: %v", err)
 	}
@@ -435,6 +445,55 @@ func TestAgentExecutorStream_EmitsDeltasAndToolEvents(t *testing.T) {
 	}
 	if done.Usage.TotalTokens != 30 {
 		t.Fatalf("expected usage 30, got %d", done.Usage.TotalTokens)
+	}
+}
+
+// 系统内置智能体不绑定模型配置，执行时应回退到当前用户激活的对话模型。
+func TestAgentExecutorRun_SystemAgentUsesActiveModel(t *testing.T) {
+	fx := newFixture(t, false)
+	ctx := ddd.WithOwner(context.Background(), "user-1")
+
+	// 激活对话模型配置（NewModelConfig 默认未激活）
+	mc, err := fx.models.FindByID(ctx, modelconfigdomain.NewModelConfigId("mc-1"))
+	if err != nil {
+		t.Fatalf("load model config: %v", err)
+	}
+	mc.Activate(fx.now)
+	if err := fx.models.Save(ctx, mc); err != nil {
+		t.Fatalf("activate model config: %v", err)
+	}
+
+	prompt, _ := agentdomain.NewSystemPrompt("你是内置问答助手。")
+	actx, _ := agentdomain.NewAgentContext(nil, 2, 3)
+	sys, err := agentdomain.NewSystemAgent(agentdomain.NewAgentId("agent-sys"), "内置问答", "", prompt, actx, fx.now)
+	if err != nil {
+		t.Fatalf("system agent: %v", err)
+	}
+	if err := sys.Publish(fx.now); err != nil {
+		t.Fatalf("publish: %v", err)
+	}
+	sys.PullEvents()
+	if err := fx.agents.Save(ctx, sys); err != nil {
+		t.Fatalf("save system agent: %v", err)
+	}
+
+	conv, err := conversationdomain.NewConversation(
+		conversationdomain.NewConversationId("conv-sys"), ddd.OwnerID("user-1"), "t", sys.ID(), sys.Version(), fx.now,
+	)
+	if err != nil {
+		t.Fatalf("conversation: %v", err)
+	}
+	conv.PullEvents()
+	if err := fx.convs.Save(ctx, conv); err != nil {
+		t.Fatalf("save conversation: %v", err)
+	}
+
+	res, err := fx.executor.Run(ctx, RunInput{ConversationID: conv.ID(), Question: "你好"})
+	if err != nil {
+		t.Fatalf("run system agent: %v", err)
+	}
+	if res.Answer == "" {
+		t.Fatal("expected an answer from system agent via active model")
 	}
 }
 

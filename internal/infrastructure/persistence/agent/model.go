@@ -7,6 +7,7 @@ import (
 	"time"
 
 	domain "github.com/walry/ledger/internal/domain/agent"
+	"github.com/walry/ledger/internal/domain/ddd"
 	"github.com/walry/ledger/internal/domain/knowledge"
 	"github.com/walry/ledger/internal/domain/modelconfig"
 )
@@ -15,6 +16,7 @@ import (
 // state). Its value-object collections are stored as JSONB columns.
 type AgentRow struct {
 	ID           string     `gorm:"column:id;primaryKey;type:text"`
+	UserID       string     `gorm:"column:user_id;type:text;not null;default:'';index"`
 	Name         string     `gorm:"column:name;type:text;not null;index"`
 	Description  string     `gorm:"column:description;type:text"`
 	Status       string     `gorm:"column:status;type:text;not null;index"`
@@ -97,6 +99,7 @@ func agentToRow(a *domain.Agent) *AgentRow {
 	ctx := a.Context()
 	return &AgentRow{
 		ID:           a.ID().String(),
+		UserID:       a.OwnerID().String(),
 		Name:         a.Name(),
 		Description:  a.Description(),
 		Status:       string(a.Status()),
@@ -140,7 +143,7 @@ func agentFromRow(row *AgentRow) *domain.Agent {
 	}
 
 	return domain.RehydrateAgent(
-		domain.AgentId(row.ID), row.Name, row.Description, domain.Status(row.Status),
+		domain.AgentId(row.ID), ddd.OwnerID(row.UserID), row.Name, row.Description, domain.Status(row.Status),
 		prompt, ref, unmarshalSkills(row.Skills), unmarshalTools(row.Tools), ctx,
 		row.Version, row.ParentVer, row.CreatedAt, row.UpdatedAt, row.PublishedAt,
 	)

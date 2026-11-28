@@ -40,8 +40,10 @@ func (p *ExcelParser) Parse(ctx context.Context, in reportservice.ParseInput) (r
 	if err := ctx.Err(); err != nil {
 		return report.ParsedDocument{}, err
 	}
+	progress := in.Progress
 	f, err := excelize.OpenReader(bytes.NewReader(in.Data))
 	if err != nil {
+		progress.Fail(report.TraceStageParse, "Excel 文件无法打开", err, reportservice.Field("filename", in.Filename))
 		return report.ParsedDocument{}, err
 	}
 	defer func() { _ = f.Close() }()
@@ -50,16 +52,32 @@ func (p *ExcelParser) Parse(ctx context.Context, in reportservice.ParseInput) (r
 		sections []report.ParsedSection
 		raw      strings.Builder
 	)
-	for _, sheet := range f.GetSheetList() {
+	sheets := f.GetSheetList()
+	for i, sheet := range sheets {
 		if err := ctx.Err(); err != nil {
 			return report.ParsedDocument{}, err
 		}
 		rows, err := f.GetRows(sheet)
 		if err != nil {
+			progress.Fail(report.TraceStageParse, "读取工作表失败", err, reportservice.Field("sheet", sheet))
 			return report.ParsedDocument{}, err
 		}
 		headers, body := splitHeaderRows(rows)
 		if len(headers) == 0 && len(body) == 0 {
+			// 空表在年报工作簿里很常见（模板残留页），但不能静默：
+			// 「少了一张表」时先看这里有没有被跳过。
+			progress.Report(reportservice.Progress{
+				Stage:   report.TraceStageParse,
+				Level:   report.TraceInfo,
+				Message: "跳过空工作表",
+				// 每个 sheet 一行：靠 Key 区分，否则同文案会被 2s 节流合并成一条。
+				Key: "sheet/" + sheet,
+				Fields: []report.TraceField{
+					reportservice.Field("sheet", sheet),
+					reportservice.Field("sheetIndex", i+1),
+					reportservice.Field("sheetsTotal", len(sheets)),
+				},
+			})
 			continue
 		}
 		table := report.NewTable(sheet, headers, body)
@@ -73,6 +91,19 @@ func (p *ExcelParser) Parse(ctx context.Context, in reportservice.ParseInput) (r
 		})
 		raw.WriteString(md)
 		raw.WriteString("\n")
+		progress.Report(reportservice.Progress{
+			Stage:   report.TraceStageParse,
+			Level:   report.TraceInfo,
+			Message: "解析工作表",
+			Key:     "sheet/" + sheet,
+			Fields: []report.TraceField{
+				reportservice.Field("sheet", sheet),
+				reportservice.Field("sheetIndex", i+1),
+				reportservice.Field("sheetsTotal", len(sheets)),
+				reportservice.Field("rows", len(rows)),
+				reportservice.Field("tables", 1),
+			},
+		})
 	}
 	return report.ParsedDocument{
 		RawText:  raw.String(),

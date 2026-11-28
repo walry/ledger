@@ -5,6 +5,7 @@ import type {
   CreateKnowledgeBaseResult,
   DocumentIndexResult,
   KnowledgeBaseDetail,
+  KnowledgeDocumentDetail,
   ListKnowledgeBasesResult,
   PageQuery,
   SearchPayload,
@@ -18,6 +19,12 @@ export const knowledgeApi = {
     http.post<CreateKnowledgeBaseResult>('/knowledge-bases', payload),
   addDocument: (kbID: string, payload: AddDocumentPayload) =>
     http.post<DocumentIndexResult>(`/knowledge-bases/${kbID}/documents`, payload),
+  /** 文档预览：原文 + 有序切片 */
+  getDocument: (documentID: string) =>
+    http.get<KnowledgeDocumentDetail>(`/documents/${documentID}`),
+  /** 删除文档及其向量与知识库引用（错误提示由调用方负责，避免重复弹窗） */
+  deleteDocument: (documentID: string) =>
+    http.del<{ deleted: boolean }>(`/documents/${documentID}`, { skipErrorToast: true }),
   reindex: (documentID: string, text?: string) =>
     http.post<DocumentIndexResult>(`/documents/${documentID}/reindex`, { text }),
   search: (payload: SearchPayload) => http.post<SearchResult>('/knowledge/search', payload),

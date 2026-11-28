@@ -12,14 +12,20 @@ import (
 
 // UpdateModelConfigUseCase 更新模型连接配置。
 type UpdateModelConfigUseCase struct {
-	repo modelconfigdomain.Repository
-	clk  clock.Clock
-	bus  ddd.EventBus
+	repo            modelconfigdomain.Repository
+	clk             clock.Clock
+	bus             ddd.EventBus
+	vectorDimension int
 }
 
 // NewUpdateModelConfigUseCase 创建更新模型配置用例。
-func NewUpdateModelConfigUseCase(repo modelconfigdomain.Repository, clk clock.Clock, bus ddd.EventBus) *UpdateModelConfigUseCase {
-	return &UpdateModelConfigUseCase{repo: repo, clk: clk, bus: bus}
+func NewUpdateModelConfigUseCase(
+	repo modelconfigdomain.Repository,
+	clk clock.Clock,
+	bus ddd.EventBus,
+	vectorDimension EmbeddingDimension,
+) *UpdateModelConfigUseCase {
+	return &UpdateModelConfigUseCase{repo: repo, clk: clk, bus: bus, vectorDimension: int(vectorDimension)}
 }
 
 // Execute 执行更新。
@@ -31,7 +37,23 @@ func (uc *UpdateModelConfigUseCase) Execute(ctx context.Context, cmd UpdateModel
 		}
 		return UpdateModelConfigResult{}, fmt.Errorf("modelconfig: load model config: %w", err)
 	}
-	if err := mc.Update(cmd.BaseURL, cmd.APIKey, cmd.Model, cmd.Parameters, uc.clk.Now()); err != nil {
+	if mc.OwnerID().IsZero() {
+		return UpdateModelConfigResult{}, errors.New("modelconfig: system default config cannot be modified")
+	}
+	usage := cmd.Usage
+	if !usage.Valid() {
+		usage = mc.Usage()
+	}
+	dimension, err := normalizeDimension(usage, cmd.Dimension, uc.vectorDimension)
+	if err != nil {
+		return UpdateModelConfigResult{}, fmt.Errorf("modelconfig: update: %w", err)
+	}
+	// 留空表示不修改密钥。
+	apiKey := cmd.APIKey
+	if apiKey == "" {
+		apiKey = mc.APIKey()
+	}
+	if err := mc.Update(usage, cmd.BaseURL, apiKey, cmd.Model, dimension, cmd.Parameters, uc.clk.Now()); err != nil {
 		return UpdateModelConfigResult{}, fmt.Errorf("modelconfig: update: %w", err)
 	}
 	if err := uc.repo.Save(ctx, mc); err != nil {

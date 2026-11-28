@@ -9,6 +9,7 @@ import (
 
 	analysisapp "github.com/walry/ledger/internal/application/analysis"
 	analysisdomain "github.com/walry/ledger/internal/domain/analysis"
+	"github.com/walry/ledger/internal/domain/ddd"
 )
 
 // AnalysisWorker 轮询分析任务队列并执行。
@@ -60,8 +61,10 @@ func (w *AnalysisWorker) drain(ctx context.Context, id int) {
 			return
 		}
 		taskID := task.ID().String()
+		// 任务执行期间的所有仓储调用都必须以任务归属用户为作用域。
+		taskCtx := ddd.WithOwner(ctx, task.OwnerID())
 		w.logger.Info("analysis task started", "worker", id, "taskId", taskID)
-		if err := w.run.Execute(ctx, analysisapp.RunTaskCommand{TaskID: taskID}); err != nil {
+		if err := w.run.Execute(taskCtx, analysisapp.RunTaskCommand{TaskID: taskID}); err != nil {
 			w.logger.Error("analysis task failed", "worker", id, "taskId", taskID, "error", err)
 			continue
 		}

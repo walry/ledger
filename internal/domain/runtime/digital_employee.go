@@ -18,6 +18,8 @@ type DigitalEmployeeConfig struct {
 	Executor      *AgentExecutor
 	Tasks         analysis.Repository
 	Reports       report.Repository
+	Snapshots     report.SnapshotRepository
+	Notes         report.NoteRepository
 	Conversations conversation.Repository
 	Events        ddd.EventBus
 	IDs           idgen.Generator
@@ -54,6 +56,7 @@ func (d *DigitalEmployee) Execute(ctx context.Context, taskID analysis.AnalysisT
 
 	conv, err := conversation.NewConversation(
 		conversation.ConversationId(d.cfg.IDs.New()),
+		task.OwnerID(),
 		task.Title(),
 		task.AgentID(),
 		task.AgentVersion(),
@@ -92,10 +95,13 @@ func (d *DigitalEmployee) composeQuestion(ctx context.Context, task *analysis.An
 		if err != nil {
 			continue
 		}
-		text := r.RawText()
+		text := d.composeStructured(ctx, r)
 		if text == "" {
-			for _, s := range r.Sections() {
-				text += s.Text() + "\n"
+			text = r.RawText()
+			if text == "" {
+				for _, s := range r.Sections() {
+					text += s.Text() + "\n"
+				}
 			}
 		}
 		text = strings.TrimSpace(text)
@@ -108,6 +114,107 @@ func (d *DigitalEmployee) composeQuestion(ctx context.Context, task *analysis.An
 		fmt.Fprintf(&b, "=== 报告《%s》(ID: %s) ===\n%s\n\n", r.Name(), r.ID(), text)
 	}
 	return b.String()
+}
+
+// composeStructured 将结构化三大报表和附注渲染为提示词；没有数据时返回空串。
+//
+// 读的是「当前有效快照」：机器抽取 + 人工校对 + 跨版本合并已经在视图里做完，
+// 这里拿到什么就写什么，不再自己拼优先级——拼错一次，模型看到的数字就与
+// 页面上的不同，而没有人会发现。
+func (d *DigitalEmployee) composeStructured(ctx context.Context, r *report.Report) string {
+	if d.cfg.Snapshots == nil || r == nil {
+		return ""
+	}
+	snapshot, err := d.cfg.Snapshots.Load(ctx, r.ID())
+	if err != nil || snapshot.IsEmpty() {
+		return ""
+	}
+	var notes []*report.Note
+	if d.cfg.Notes != nil {
+		if rows, err := d.cfg.Notes.ListByReport(ctx, r.ID()); err == nil {
+			notes = rows
+		}
+	}
+	if len(snapshot.Statements()) == 0 && len(notes) == 0 {
+		return ""
+	}
+
+	var b strings.Builder
+	for _, kind := range []report.StatementKind{
+		report.StatementBalanceSheet,
+		report.StatementIncome,
+		report.StatementCashFlow,
+	} {
+		for _, scope := range []report.StatementScope{report.ScopeConsolidated, report.ScopeParent} {
+			if stmt := snapshot.Statement(kind, scope); stmt != nil {
+				writeStatement(&b, stmt)
+			}
+		}
+	}
+	for _, note := range notes {
+		if note == nil || (note.Title() == "" && note.Content() == "") {
+			continue
+		}
+		fmt.Fprintf(&b, "【附注】%s\n%s\n\n", note.Title(), note.Content())
+	}
+	return strings.TrimSpace(b.String())
+}
+
+func writeStatement(b *strings.Builder, stmt *report.StatementSnapshot) {
+	if stmt == nil {
+		return
+	}
+	fmt.Fprintf(b, "【%s】", stmt.Title())
+	if stmt.Unit() != "" {
+		fmt.Fprintf(b, "单位：%s ", stmt.Unit())
+	}
+	if stmt.SourcePeriod() != "" {
+		fmt.Fprintf(b, "期间：%s", stmt.SourcePeriod())
+	}
+	b.WriteString("\n")
+	headers := make([]string, 0, len(stmt.Periods()))
+	for _, ref := range stmt.Periods() {
+		headers = append(headers, ref.Label())
+	}
+	if len(headers) == 0 {
+		headers = []string{"本期金额", "上期金额"}
+	}
+	b.WriteString("| 项目 | ")
+	b.WriteString(strings.Join(headers, " | "))
+	b.WriteString(" |\n| --- |")
+	for range headers {
+		b.WriteString(" --- |")
+	}
+	b.WriteString("\n")
+	for _, row := range stmt.Rows() {
+		if row == nil || row.Label() == "" {
+			continue
+		}
+		b.WriteString("| ")
+		b.WriteString(row.Label())
+		for i := range headers {
+			b.WriteString(" | ")
+			b.WriteString(firstNonEmptyRuntime(stmt.RawText(row, i), floatText(stmt.RawValue(row, i))))
+		}
+		b.WriteString(" |\n")
+	}
+	b.WriteString("\n")
+}
+
+func firstNonEmptyRuntime(values ...string) string {
+	for _, v := range values {
+		if strings.TrimSpace(v) != "" {
+			return strings.TrimSpace(v)
+		}
+	}
+	return ""
+}
+
+func floatText(v *float64) string {
+	if v == nil {
+		return ""
+	}
+	return fmt.Sprintf("%v", *v)
 }
 
 func (d *DigitalEmployee) persist(ctx context.Context, task *analysis.AnalysisTask) error {

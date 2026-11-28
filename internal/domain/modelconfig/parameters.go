@@ -12,13 +12,34 @@ const (
 	ProviderAnthropic ProviderType = "anthropic"
 	// ProviderOpenAICompatible 兼容 OpenAI 协议的第三方服务。
 	ProviderOpenAICompatible ProviderType = "openai_compatible"
+	// ProviderCohere Cohere（rerank 使用 /v2/rerank）。
+	ProviderCohere ProviderType = "cohere"
+	// ProviderJina Jina（rerank 使用 /rerank）。
+	ProviderJina ProviderType = "jina"
+	// ProviderRerankCompatible 兼容 Cohere/Jina 请求体的第三方重排服务。
+	ProviderRerankCompatible ProviderType = "rerank_compatible"
 )
 
 // Valid 判断供应商类型是否为已知值。
 func (p ProviderType) Valid() bool {
 	switch p {
-	case ProviderOpenAI, ProviderAnthropic, ProviderOpenAICompatible:
+	case ProviderOpenAI, ProviderAnthropic, ProviderOpenAICompatible,
+		ProviderCohere, ProviderJina, ProviderRerankCompatible:
 		return true
+	default:
+		return false
+	}
+}
+
+// Supports 判断供应商是否支持指定用途。
+func (p ProviderType) Supports(usage Usage) bool {
+	switch usage {
+	case UsageChat:
+		return p == ProviderOpenAI || p == ProviderAnthropic || p == ProviderOpenAICompatible
+	case UsageEmbedding:
+		return p == ProviderOpenAI || p == ProviderOpenAICompatible
+	case UsageRerank:
+		return p == ProviderCohere || p == ProviderJina || p == ProviderRerankCompatible
 	default:
 		return false
 	}

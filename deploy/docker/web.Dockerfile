@@ -1,7 +1,6 @@
-# syntax=docker/dockerfile:1
 
 # ---------- 构建阶段 ----------
-FROM node:24-bookworm AS builder
+FROM node:24-alpine AS builder
 
 WORKDIR /app
 

@@ -55,10 +55,17 @@ func (uc *ReindexDocumentUseCase) Execute(ctx context.Context, cmd ReindexDocume
 	kbID := doc.KnowledgeBaseID()
 
 	text := strings.TrimSpace(cmd.Text)
-	if text == "" {
+	if text != "" {
+		// 换正文重建索引：原文随之更新，预览才能反映最新内容
+		doc.SetContent(text)
+	} else if len(cmd.Sections) == 0 {
 		text = concatChunkText(doc.Chunks())
+		// 老文档没有存原文时，用切片拼接兜底，至少能预览到内容
+		if doc.Content() == "" {
+			doc.SetContent(text)
+		}
 	}
-	chunks, err := buildChunks(ctx, uc.chunker, uc.embedder, uc.ids, text)
+	chunks, err := buildChunks(ctx, uc.chunker, uc.embedder, uc.ids, text, cmd.Sections)
 	if err != nil {
 		return ReindexDocumentResult{}, err
 	}

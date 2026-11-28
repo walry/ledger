@@ -3,6 +3,8 @@ package report
 import (
 	"testing"
 	"time"
+
+	"github.com/walry/ledger/internal/domain/ddd"
 )
 
 type testIDs struct{ n int }
@@ -13,9 +15,9 @@ func TestReportLifecycle(t *testing.T) {
 	now := time.Date(2026, 2, 1, 9, 0, 0, 0, time.UTC)
 	ids := &testIDs{}
 
-	r, err := NewReport(NewReportId("r-1"), "2025年度报告", Source{
+	r, err := NewReport(NewReportId("r-1"), ddd.OwnerID("user-1"), "2025年度报告", Source{
 		Filename: "2025.pdf", ContentType: "application/pdf", Size: 1024, StoragePath: "/tmp/2025.pdf",
-	}, now)
+	}, CompanyInfo{}, now)
 	if err != nil {
 		t.Fatalf("new report: %v", err)
 	}
@@ -54,6 +56,13 @@ func TestReportLifecycle(t *testing.T) {
 	if events := r.PullEvents(); len(events) != 1 || events[0].EventName() != "ReportParsed" {
 		t.Fatalf("expected ReportParsed event, got %v", events)
 	}
+	if err := r.MarkParsing(); err != nil {
+		t.Fatalf("parsed report should be re-parsable: %v", err)
+	}
+	if err := r.MarkParsed(doc, ids, now); err != nil {
+		t.Fatalf("re-mark parsed: %v", err)
+	}
+	_ = r.PullEvents()
 
 	if err := r.Archive(now); err != nil {
 		t.Fatalf("archive: %v", err)
@@ -65,7 +74,7 @@ func TestReportLifecycle(t *testing.T) {
 
 func TestReportMarkFailedThenReparse(t *testing.T) {
 	now := time.Now()
-	r, _ := NewReport(NewReportId("r-2"), "报告", Source{}, now)
+	r, _ := NewReport(NewReportId("r-2"), ddd.OwnerID("user-1"), "报告", Source{}, CompanyInfo{}, now)
 	r.MarkFailed("解析器不支持", now)
 	if r.Status() != StatusFailed || r.FailureReason() == "" {
 		t.Fatalf("expected failed status with reason")

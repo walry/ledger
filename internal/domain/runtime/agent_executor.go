@@ -22,17 +22,18 @@ import (
 
 // AgentExecutorConfig 是执行器依赖。
 type AgentExecutorConfig struct {
-	Agents        agent.Repository
-	Conversations conversation.Repository
-	Tools         tool.Repository
-	ToolFactory   tool.HandlerFactory
-	Models        modelconfig.ClientFactory
-	ModelConfigs  modelconfig.Repository
-	RAG           *RAGPipeline
-	Compressor    *convsrv.ContextCompressor
-	Events        ddd.EventBus
-	IDs           idgen.Generator
-	Clock         clock.Clock
+	Agents         agent.Repository
+	Conversations  conversation.Repository
+	Tools          tool.Repository
+	ToolFactory    tool.HandlerFactory
+	Models         modelconfig.ClientFactory
+	ModelConfigs   modelconfig.Repository
+	KnowledgeBases knowledge.KnowledgeBaseRepository
+	RAG            *RAGPipeline
+	Compressor     *convsrv.ContextCompressor
+	Events         ddd.EventBus
+	IDs            idgen.Generator
+	Clock          clock.Clock
 }
 
 // AgentExecutor 是 ReAct 循环执行器（领域服务）。
@@ -60,7 +61,7 @@ type RunResult struct {
 	TurnID    conversation.TurnId
 	Answer    string
 	Steps     int
-	Usage     modelconfig.Usage
+	Usage     modelconfig.TokenUsage
 	Retrieved []knowledgesvc.RetrievedChunk
 }
 
@@ -88,7 +89,8 @@ type StreamEvent struct {
 	ToolName   string
 	ToolResult string
 	Answer     string
-	Usage      modelconfig.Usage
+	Usage      modelconfig.TokenUsage
+	Retrieved  []knowledgesvc.RetrievedChunk
 	Err        error
 }
 
@@ -117,7 +119,7 @@ func (e *AgentExecutor) Run(ctx context.Context, in RunInput) (RunResult, error)
 	}
 
 	maxSteps := a.Context().MaxSteps()
-	var usage modelconfig.Usage
+	var usage modelconfig.TokenUsage
 	answer := ""
 	modelCalls := 0
 	for step := 0; step < maxSteps; step++ {
@@ -173,7 +175,7 @@ func (e *AgentExecutor) Stream(ctx context.Context, in RunInput) (<-chan StreamE
 		turn.AppendMessage(conversation.NewUserMessage(in.Question, now))
 
 		e.maybeCompress(ctx, conv)
-		_, contextText := e.retrieve(ctx, a, in.Question, in.KnowledgeBaseIDs)
+		chunks, contextText := e.retrieve(ctx, a, in.Question, in.KnowledgeBaseIDs)
 		schemas, toolIndex := e.buildToolSchemas(ctx, a)
 		req := modelconfig.Request{
 			Model:    a.ModelRef().Model,
@@ -185,7 +187,7 @@ func (e *AgentExecutor) Stream(ctx context.Context, in RunInput) (<-chan StreamE
 		}
 
 		maxSteps := a.Context().MaxSteps()
-		var usage modelconfig.Usage
+		var usage modelconfig.TokenUsage
 		finalAnswer := ""
 		for step := 0; step < maxSteps; step++ {
 			stream, serr := client.Stream(ctx, req)
@@ -240,7 +242,7 @@ func (e *AgentExecutor) Stream(ctx context.Context, in RunInput) (<-chan StreamE
 			out <- StreamEvent{Type: EventError, Err: err}
 			return
 		}
-		out <- StreamEvent{Type: EventDone, Answer: finalAnswer, Usage: usage}
+		out <- StreamEvent{Type: EventDone, Answer: finalAnswer, Usage: usage, Retrieved: chunks}
 	}()
 	return out, nil
 }
@@ -262,7 +264,7 @@ func (e *AgentExecutor) prepare(ctx context.Context, in RunInput) (*conversation
 	if err != nil {
 		return nil, nil, nil, nil, err
 	}
-	mc, err := e.cfg.ModelConfigs.FindByID(ctx, a.ModelRef().ConfigID)
+	mc, err := e.resolveModelConfig(ctx, a)
 	if err != nil {
 		return nil, nil, nil, nil, err
 	}
@@ -274,6 +276,17 @@ func (e *AgentExecutor) prepare(ctx context.Context, in RunInput) (*conversation
 		return nil, nil, nil, nil, err
 	}
 	return conv, a, mc, client, nil
+}
+
+// resolveModelConfig 解析智能体使用的模型配置。
+//
+// 系统内置智能体不绑定具体配置（ModelConfigID 为空），执行时按当前用户
+// 激活的对话模型解析；这样内置智能体不必依赖某个用户私有的配置。
+func (e *AgentExecutor) resolveModelConfig(ctx context.Context, a *agent.Agent) (*modelconfig.ModelConfig, error) {
+	if ref := a.ModelRef(); !ref.ConfigID.IsZero() {
+		return e.cfg.ModelConfigs.FindByID(ctx, ref.ConfigID)
+	}
+	return e.cfg.ModelConfigs.FindActive(ctx, modelconfig.UsageChat)
 }
 
 func (e *AgentExecutor) systemPrompt(a *agent.Agent, contextText string, now time.Time) string {
@@ -313,8 +326,28 @@ func (e *AgentExecutor) retrieve(ctx context.Context, a *agent.Agent, question s
 		return nil, ""
 	}
 	kbIDs := override
-	if len(kbIDs) == 0 {
+	if len(kbIDs) > 0 {
+		if e.cfg.KnowledgeBases != nil {
+			// 请求方可指定知识库；仅保留当前用户名下的，防止越权检索。
+			owned := make([]knowledge.KnowledgeBaseId, 0, len(kbIDs))
+			for _, id := range kbIDs {
+				if _, err := e.cfg.KnowledgeBases.FindByID(ctx, id); err == nil {
+					owned = append(owned, id)
+				}
+			}
+			kbIDs = owned
+		}
+	} else {
 		kbIDs = a.KnowledgeBaseIDs()
+		if len(kbIDs) == 0 && e.cfg.KnowledgeBases != nil {
+			// 既未指定、Agent 也未绑定知识库时，默认检索当前用户全部知识库：
+			// 内置「问答智能体」开箱即用，不必先绑定具体库。
+			if bases, _, err := e.cfg.KnowledgeBases.List(ctx, 0, 0); err == nil {
+				for _, kb := range bases {
+					kbIDs = append(kbIDs, kb.ID())
+				}
+			}
+		}
 	}
 	chunks, err := e.cfg.RAG.Retrieve(ctx, question, kbIDs, a.Context().RetrievalTopK())
 	if err != nil {
@@ -460,8 +493,8 @@ func mergeToolCall(calls []modelconfig.ToolCall, delta modelconfig.ToolCall) []m
 	return append(calls, delta)
 }
 
-func addUsage(a, b modelconfig.Usage) modelconfig.Usage {
-	return modelconfig.Usage{
+func addUsage(a, b modelconfig.TokenUsage) modelconfig.TokenUsage {
+	return modelconfig.TokenUsage{
 		PromptTokens:     a.PromptTokens + b.PromptTokens,
 		CompletionTokens: a.CompletionTokens + b.CompletionTokens,
 		TotalTokens:      a.TotalTokens + b.TotalTokens,

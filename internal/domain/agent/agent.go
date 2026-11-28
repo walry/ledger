@@ -16,6 +16,7 @@ import (
 // 不变量：仅草稿可编辑；发布后配置冻结，需通过新版本修改。
 type Agent struct {
 	id            AgentId
+	ownerID       ddd.OwnerID
 	name          string
 	description   string
 	status        Status
@@ -33,9 +34,12 @@ type Agent struct {
 }
 
 // NewAgent 创建草稿智能体。
-func NewAgent(id AgentId, name, description string, prompt SystemPrompt, modelRef ModelConfigRef, ctx AgentContext, now time.Time) (*Agent, error) {
+func NewAgent(id AgentId, ownerID ddd.OwnerID, name, description string, prompt SystemPrompt, modelRef ModelConfigRef, ctx AgentContext, now time.Time) (*Agent, error) {
 	if id.IsZero() {
 		return nil, errors.New("agent: id is required")
+	}
+	if ownerID.IsZero() {
+		return nil, errors.New("agent: owner is required")
 	}
 	name = strings.TrimSpace(name)
 	if name == "" {
@@ -46,6 +50,7 @@ func NewAgent(id AgentId, name, description string, prompt SystemPrompt, modelRe
 	}
 	a := &Agent{
 		id:           id,
+		ownerID:      ownerID,
 		name:         name,
 		description:  description,
 		status:       StatusDraft,
@@ -62,9 +67,47 @@ func NewAgent(id AgentId, name, description string, prompt SystemPrompt, modelRe
 	return a, nil
 }
 
+// NewSystemAgent 创建系统内置智能体（草稿态）。
+//
+// 与用户智能体的区别：
+//   - 归属用户为空（系统级），对所有用户可见、只读；
+//   - 不绑定具体模型配置，执行时按「当前用户激活的对话模型」解析，
+//     这样内置智能体无需在播种时依赖某个用户私有的模型配置。
+func NewSystemAgent(id AgentId, name, description string, prompt SystemPrompt, ctx AgentContext, now time.Time) (*Agent, error) {
+	if id.IsZero() {
+		return nil, errors.New("agent: id is required")
+	}
+	name = strings.TrimSpace(name)
+	if name == "" {
+		return nil, errors.New("agent: name is required")
+	}
+	if strings.TrimSpace(prompt.Template()) == "" {
+		return nil, errors.New("agent: system prompt is required")
+	}
+	a := &Agent{
+		id:           id,
+		ownerID:      "",
+		name:         name,
+		description:  description,
+		status:       StatusDraft,
+		systemPrompt: prompt,
+		skills:       make([]SkillBinding, 0),
+		tools:        make([]ToolBinding, 0),
+		context:      ctx,
+		version:      1,
+		createdAt:    now,
+		updatedAt:    now,
+	}
+	a.record(AgentCreated{AgentID: id, Name: name, Version: 1, Occurred: now})
+	return a, nil
+}
+
+// IsSystem 判断是否为系统内置智能体。
+func (a *Agent) IsSystem() bool { return a.ownerID.IsZero() }
+
 // RehydrateAgent 从持久化状态重建智能体。
 func RehydrateAgent(
-	id AgentId, name, description string, status Status, prompt SystemPrompt, modelRef ModelConfigRef,
+	id AgentId, ownerID ddd.OwnerID, name, description string, status Status, prompt SystemPrompt, modelRef ModelConfigRef,
 	skills []SkillBinding, tools []ToolBinding, ctx AgentContext, version, parentVersion int,
 	createdAt, updatedAt time.Time, publishedAt *time.Time,
 ) *Agent {
@@ -75,7 +118,7 @@ func RehydrateAgent(
 		tools = make([]ToolBinding, 0)
 	}
 	return &Agent{
-		id: id, name: name, description: description, status: status, systemPrompt: prompt,
+		id: id, ownerID: ownerID, name: name, description: description, status: status, systemPrompt: prompt,
 		modelRef: modelRef, skills: skills, tools: tools, context: ctx, version: version,
 		parentVersion: parentVersion, createdAt: createdAt, updatedAt: updatedAt, publishedAt: publishedAt,
 	}
@@ -83,6 +126,9 @@ func RehydrateAgent(
 
 // ID 返回聚合标识。
 func (a *Agent) ID() AgentId { return a.id }
+
+// OwnerID 返回归属用户。
+func (a *Agent) OwnerID() ddd.OwnerID { return a.ownerID }
 
 // Name 返回名称。
 func (a *Agent) Name() string { return a.name }

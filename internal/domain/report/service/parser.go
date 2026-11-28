@@ -16,6 +16,8 @@ type ParseInput struct {
 	Data        []byte
 	Filename    string
 	ContentType string
+	// Progress 上报逐页 / 逐工作表的处理进度，可为 nil（调用方不关心）。
+	Progress ProgressReporter
 }
 
 // Parser 是报告解析端口，实现在基础设施层（infrastructure/parser）。

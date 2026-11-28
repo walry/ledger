@@ -9,11 +9,13 @@ import (
 
 	"github.com/walry/ledger/internal/domain/agent"
 	domain "github.com/walry/ledger/internal/domain/conversation"
+	"github.com/walry/ledger/internal/domain/ddd"
 )
 
 // ConversationRow is the persistence model for the Conversation aggregate root.
 type ConversationRow struct {
 	ID               string     `gorm:"column:id;primaryKey;type:text"`
+	UserID           string     `gorm:"column:user_id;type:text;not null;default:'';index"`
 	Title            string     `gorm:"column:title;type:text"`
 	AgentID          string     `gorm:"column:agent_id;type:text;not null;index"`
 	AgentVersion     int        `gorm:"column:agent_version;not null;default:0"`
@@ -94,6 +96,7 @@ func unmarshalToolCalls(b []byte) []domain.ToolCall {
 func conversationToRow(c *domain.Conversation) *ConversationRow {
 	row := &ConversationRow{
 		ID:           c.ID().String(),
+		UserID:       c.OwnerID().String(),
 		Title:        c.Title(),
 		AgentID:      c.AgentID().String(),
 		AgentVersion: c.AgentVersion(),
@@ -122,7 +125,7 @@ func conversationFromRow(row *ConversationRow, turns []*domain.Turn) *domain.Con
 		}
 	}
 	return domain.RehydrateConversation(
-		domain.ConversationId(row.ID), row.Title, agent.AgentId(row.AgentID), row.AgentVersion,
+		domain.ConversationId(row.ID), ddd.OwnerID(row.UserID), row.Title, agent.AgentId(row.AgentID), row.AgentVersion,
 		turns, summary, domain.Status(row.Status), row.CreatedAt, row.UpdatedAt,
 	)
 }

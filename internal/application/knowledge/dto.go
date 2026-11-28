@@ -21,13 +21,27 @@ type CreateKnowledgeBaseResult struct {
 	KnowledgeBaseID string
 }
 
+// SectionInput 是准备写入知识库的一个章节。
+type SectionInput struct {
+	ID       string
+	Title    string
+	Type     string
+	Order    int
+	Text     string
+	Metadata map[string]string
+}
+
 // AddDocumentCommand 是新增文档的输入。
+//
+// Text 是可选的已有原文：为空时按 SourceKind 由 DocumentReader 读取来源正文。
+// HTTP 新增文档不带 Text，只有已经持有原文的调用方（报告索引）才会显式传入。
 type AddDocumentCommand struct {
 	KnowledgeBaseID string
 	Title           string
 	SourceKind      knowledgedomain.SourceKind
 	SourceRefID     string
 	Text            string
+	Sections        []SectionInput
 }
 
 // AddDocumentResult 是新增文档的输出。
@@ -40,6 +54,7 @@ type AddDocumentResult struct {
 type ReindexDocumentCommand struct {
 	DocumentID string
 	Text       string
+	Sections   []SectionInput
 }
 
 // ReindexDocumentResult 是重建索引的输出。
@@ -121,6 +136,41 @@ type DocumentDTO struct {
 	FailureReason string
 	ChunkCount    int
 	CreatedAt     time.Time
+}
+
+// GetDocumentCommand 是查询单个文档的输入。
+type GetDocumentCommand struct {
+	DocumentID string
+}
+
+// DeleteDocumentCommand 是删除文档的输入。
+type DeleteDocumentCommand struct {
+	DocumentID string
+}
+
+// DocumentDetailDTO 是文档详情 DTO：原文 + 有序切片，用于预览。
+type DocumentDetailDTO struct {
+	DocumentID      string
+	KnowledgeBaseID string
+	Title           string
+	SourceKind      string
+	SourceRefID     string
+	Status          string
+	FailureReason   string
+	ChunkCount      int
+	Content         string
+	Chunks          []ChunkViewDTO
+	CreatedAt       time.Time
+	UpdatedAt       time.Time
+}
+
+// ChunkViewDTO 是预览用的切片 DTO。
+type ChunkViewDTO struct {
+	ChunkID    string
+	Index      int
+	Content    string
+	TokenCount int
+	Metadata   map[string]string
 }
 
 // publishEvents 发布聚合累积的领域事件，bus 为空时安全跳过。

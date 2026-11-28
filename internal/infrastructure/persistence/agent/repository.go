@@ -8,6 +8,7 @@ import (
 	"gorm.io/gorm/clause"
 
 	domain "github.com/walry/ledger/internal/domain/agent"
+	"github.com/walry/ledger/internal/domain/ddd"
 )
 
 // Repository is the GORM-backed implementation of agent.Repository.
@@ -21,19 +22,37 @@ func NewRepository(db *gorm.DB) *Repository { return &Repository{db: db} }
 var _ domain.Repository = (*Repository)(nil)
 
 // Save upserts the agent aggregate root.
+//
+// 带用户上下文时只允许写入自己的智能体；无用户上下文时用于装配层播种系统内置智能体。
 func (r *Repository) Save(ctx context.Context, a *domain.Agent) error {
 	if a == nil {
 		return errors.New("agent: nil aggregate")
+	}
+	if owner, ok := ddd.OwnerFrom(ctx); ok && a.OwnerID() != owner {
+		return errors.New("agent: owner mismatch")
 	}
 	return r.db.WithContext(ctx).
 		Clauses(clause.OnConflict{UpdateAll: true}).
 		Create(agentToRow(a)).Error
 }
 
-// FindByID loads an agent, returning domain.ErrNotFound when absent.
+// agentVisibilityClause 定义智能体可见性：自己的智能体 + 系统内置智能体（user_id 为空）。
+const agentVisibilityClause = "(user_id = ? OR user_id = '')"
+
+// applyAgentVisibility 按上下文用户过滤；无用户上下文时只返回系统内置智能体。
+func applyAgentVisibility(q *gorm.DB, ctx context.Context) *gorm.DB {
+	if owner, ok := ddd.OwnerFrom(ctx); ok {
+		return q.Where(agentVisibilityClause, owner.String())
+	}
+	return q.Where("user_id = ''")
+}
+
+// FindByID loads an agent visible to the current user (own or system built-in),
+// returning domain.ErrNotFound when absent.
 func (r *Repository) FindByID(ctx context.Context, id domain.AgentId) (*domain.Agent, error) {
+	q := applyAgentVisibility(r.db.WithContext(ctx).Where("id = ?", id.String()), ctx)
 	var row AgentRow
-	err := r.db.WithContext(ctx).Where("id = ?", id.String()).First(&row).Error
+	err := q.First(&row).Error
 	if errors.Is(err, gorm.ErrRecordNotFound) {
 		return nil, domain.ErrNotFound
 	}
@@ -50,26 +69,24 @@ func (r *Repository) FindByID(ctx context.Context, id domain.AgentId) (*domain.A
 // is missing.
 func (r *Repository) FindPublished(ctx context.Context, id domain.AgentId) (*domain.Agent, error) {
 	var seed AgentRow
-	err := r.db.WithContext(ctx).
-		Select("name").
-		Where("id = ?", id.String()).
-		First(&seed).Error
-	if errors.Is(err, gorm.ErrRecordNotFound) {
-		return nil, domain.ErrNotFound
-	}
-	if err != nil {
+	q := applyAgentVisibility(
+		r.db.WithContext(ctx).Select("name", "user_id").Where("id = ?", id.String()), ctx,
+	)
+	if err := q.First(&seed).Error; err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return nil, domain.ErrNotFound
+		}
 		return nil, err
 	}
 
 	var row AgentRow
-	err = r.db.WithContext(ctx).
-		Where("name = ? AND status = ?", seed.Name, string(domain.StatusPublished)).
-		Order("version desc, updated_at desc").
-		First(&row).Error
-	if errors.Is(err, gorm.ErrRecordNotFound) {
-		return nil, domain.ErrNotFound
-	}
-	if err != nil {
+	q2 := applyAgentVisibility(
+		r.db.WithContext(ctx).Where("name = ? AND status = ?", seed.Name, string(domain.StatusPublished)), ctx,
+	).Where("user_id = ?", seed.UserID)
+	if err := q2.Order("version desc, updated_at desc").First(&row).Error; err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return nil, domain.ErrNotFound
+		}
 		return nil, err
 	}
 	return agentFromRow(&row), nil
@@ -77,7 +94,13 @@ func (r *Repository) FindPublished(ctx context.Context, id domain.AgentId) (*dom
 
 // List returns agents plus the total count.
 func (r *Repository) List(ctx context.Context, offset, limit int) ([]*domain.Agent, int64, error) {
-	scope := r.db.WithContext(ctx).Model(&AgentRow{})
+	owner, err := ddd.RequireOwner(ctx)
+	if err != nil {
+		return nil, 0, err
+	}
+	// 列表同时展示系统内置智能体，方便用户直接选用
+	scope := r.db.WithContext(ctx).Model(&AgentRow{}).
+		Where("user_id = ? OR user_id = ''", owner.String())
 
 	var total int64
 	if err := scope.Session(&gorm.Session{}).Count(&total).Error; err != nil {
@@ -105,5 +128,11 @@ func (r *Repository) List(ctx context.Context, offset, limit int) ([]*domain.Age
 
 // Delete removes an agent by id.
 func (r *Repository) Delete(ctx context.Context, id domain.AgentId) error {
-	return r.db.WithContext(ctx).Where("id = ?", id.String()).Delete(&AgentRow{}).Error
+	owner, err := ddd.RequireOwner(ctx)
+	if err != nil {
+		return err
+	}
+	return r.db.WithContext(ctx).
+		Where("id = ? AND user_id = ?", id.String(), owner.String()).
+		Delete(&AgentRow{}).Error
 }

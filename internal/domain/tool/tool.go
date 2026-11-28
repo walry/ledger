@@ -14,6 +14,7 @@ import (
 // 不变量：name、schema、handler 必填；名称唯一。
 type Tool struct {
 	id          ToolId
+	ownerID     ddd.OwnerID
 	name        string
 	description string
 	schema      JSONSchema
@@ -27,8 +28,8 @@ type Tool struct {
 	events      []ddd.DomainEvent
 }
 
-// NewTool 创建工具。
-func NewTool(id ToolId, name, description string, schema JSONSchema, source ToolSource, handler HandlerRef, timeout time.Duration, now time.Time) (*Tool, error) {
+// NewTool 创建工具。ownerID 为空表示系统内置工具，对所有用户可见。
+func NewTool(id ToolId, ownerID ddd.OwnerID, name, description string, schema JSONSchema, source ToolSource, handler HandlerRef, timeout time.Duration, now time.Time) (*Tool, error) {
 	if id.IsZero() {
 		return nil, errors.New("tool: id is required")
 	}
@@ -47,6 +48,7 @@ func NewTool(id ToolId, name, description string, schema JSONSchema, source Tool
 	}
 	t := &Tool{
 		id:          id,
+		ownerID:     ownerID,
 		name:        name,
 		description: description,
 		schema:      schema,
@@ -64,12 +66,12 @@ func NewTool(id ToolId, name, description string, schema JSONSchema, source Tool
 
 // RehydrateTool 从持久化状态重建工具。
 func RehydrateTool(
-	id ToolId, name, description string, schema JSONSchema, source ToolSource,
+	id ToolId, ownerID ddd.OwnerID, name, description string, schema JSONSchema, source ToolSource,
 	handler HandlerRef, enabled bool, version int, timeout time.Duration,
 	createdAt, updatedAt time.Time,
 ) *Tool {
 	return &Tool{
-		id: id, name: name, description: description, schema: schema, source: source,
+		id: id, ownerID: ownerID, name: name, description: description, schema: schema, source: source,
 		handler: handler, enabled: enabled, version: version, timeout: timeout,
 		createdAt: createdAt, updatedAt: updatedAt,
 	}
@@ -77,6 +79,9 @@ func RehydrateTool(
 
 // ID 返回聚合标识。
 func (t *Tool) ID() ToolId { return t.id }
+
+// OwnerID 返回归属用户；空值表示系统内置工具。
+func (t *Tool) OwnerID() ddd.OwnerID { return t.ownerID }
 
 // Name 返回工具名。
 func (t *Tool) Name() string { return t.name }

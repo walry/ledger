@@ -14,6 +14,7 @@ import (
 // 它通过 DocumentRef 引用文档聚合（跨聚合只引用 ID，不引用对象）。
 type KnowledgeBase struct {
 	id             KnowledgeBaseId
+	ownerID        ddd.OwnerID
 	name           string
 	description    string
 	embeddingModel string
@@ -25,9 +26,12 @@ type KnowledgeBase struct {
 }
 
 // NewKnowledgeBase 创建知识库。
-func NewKnowledgeBase(id KnowledgeBaseId, name, description, embeddingModel string, dimension int, now time.Time) (*KnowledgeBase, error) {
+func NewKnowledgeBase(id KnowledgeBaseId, ownerID ddd.OwnerID, name, description, embeddingModel string, dimension int, now time.Time) (*KnowledgeBase, error) {
 	if id.IsZero() {
 		return nil, errors.New("knowledge: knowledge base id is required")
+	}
+	if ownerID.IsZero() {
+		return nil, errors.New("knowledge: knowledge base owner is required")
 	}
 	name = strings.TrimSpace(name)
 	if name == "" {
@@ -35,6 +39,7 @@ func NewKnowledgeBase(id KnowledgeBaseId, name, description, embeddingModel stri
 	}
 	kb := &KnowledgeBase{
 		id:             id,
+		ownerID:        ownerID,
 		name:           name,
 		description:    description,
 		embeddingModel: embeddingModel,
@@ -49,20 +54,23 @@ func NewKnowledgeBase(id KnowledgeBaseId, name, description, embeddingModel stri
 
 // RehydrateKnowledgeBase 从持久化状态重建知识库。
 func RehydrateKnowledgeBase(
-	id KnowledgeBaseId, name, description, embeddingModel string, dimension int,
+	id KnowledgeBaseId, ownerID ddd.OwnerID, name, description, embeddingModel string, dimension int,
 	documents []DocumentRef, createdAt, updatedAt time.Time,
 ) *KnowledgeBase {
 	if documents == nil {
 		documents = make([]DocumentRef, 0)
 	}
 	return &KnowledgeBase{
-		id: id, name: name, description: description, embeddingModel: embeddingModel,
+		id: id, ownerID: ownerID, name: name, description: description, embeddingModel: embeddingModel,
 		dimension: dimension, documents: documents, createdAt: createdAt, updatedAt: updatedAt,
 	}
 }
 
 // ID 返回聚合标识。
 func (k *KnowledgeBase) ID() KnowledgeBaseId { return k.id }
+
+// OwnerID 返回归属用户。
+func (k *KnowledgeBase) OwnerID() ddd.OwnerID { return k.ownerID }
 
 // Name 返回名称。
 func (k *KnowledgeBase) Name() string { return k.name }

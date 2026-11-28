@@ -1,7 +1,13 @@
 dist/
 node_modules/
 
+# make build 产物
+bin/
+
 .env
 .env.local
 
 .idea/
+
+# 本地开发产物（上传文件、air 构建产物与日志等）
+.dev/

@@ -7,12 +7,14 @@ import (
 	"encoding/json"
 	"time"
 
+	"github.com/walry/ledger/internal/domain/ddd"
 	domain "github.com/walry/ledger/internal/domain/knowledge"
 )
 
 // KnowledgeBaseRow is the persistence model for the KnowledgeBase aggregate.
 type KnowledgeBaseRow struct {
 	ID             string    `gorm:"column:id;primaryKey;type:text"`
+	UserID         string    `gorm:"column:user_id;type:text;not null;default:'';index"`
 	Name           string    `gorm:"column:name;type:text;not null"`
 	Description    string    `gorm:"column:description;type:text"`
 	EmbeddingModel string    `gorm:"column:embedding_model;type:text"`
@@ -28,11 +30,13 @@ func (KnowledgeBaseRow) TableName() string { return "knowledge_bases" }
 // DocumentRow is the persistence model for the Document aggregate root.
 type DocumentRow struct {
 	ID            string    `gorm:"column:id;primaryKey;type:text"`
+	UserID        string    `gorm:"column:user_id;type:text;not null;default:'';index"`
 	KnowledgeBase string    `gorm:"column:kb_id;type:text;not null;index"`
 	SourceKind    string    `gorm:"column:source_kind;type:text;not null"`
 	SourceRefID   string    `gorm:"column:source_ref_id;type:text;not null"`
 	SourceTitle   string    `gorm:"column:source_title;type:text"`
 	Title         string    `gorm:"column:title;type:text"`
+	Content       string    `gorm:"column:content;type:text"`
 	Status        string    `gorm:"column:status;type:text;not null;index"`
 	FailureReason string    `gorm:"column:failure_reason;type:text"`
 	CreatedAt     time.Time `gorm:"column:created_at;not null"`
@@ -132,6 +136,7 @@ func embeddingFromRow(vector []byte, model string) domain.Embedding {
 func knowledgeBaseToRow(k *domain.KnowledgeBase) *KnowledgeBaseRow {
 	return &KnowledgeBaseRow{
 		ID:             k.ID().String(),
+		UserID:         k.OwnerID().String(),
 		Name:           k.Name(),
 		Description:    k.Description(),
 		EmbeddingModel: k.EmbeddingModel(),
@@ -144,7 +149,7 @@ func knowledgeBaseToRow(k *domain.KnowledgeBase) *KnowledgeBaseRow {
 
 func knowledgeBaseFromRow(row *KnowledgeBaseRow) *domain.KnowledgeBase {
 	return domain.RehydrateKnowledgeBase(
-		domain.KnowledgeBaseId(row.ID), row.Name, row.Description, row.EmbeddingModel,
+		domain.KnowledgeBaseId(row.ID), ddd.OwnerID(row.UserID), row.Name, row.Description, row.EmbeddingModel,
 		row.Dimension, documentsFromJSON(row.Documents), row.CreatedAt, row.UpdatedAt,
 	)
 }
@@ -153,11 +158,13 @@ func documentToRow(d *domain.Document) *DocumentRow {
 	src := d.Source()
 	return &DocumentRow{
 		ID:            d.ID().String(),
+		UserID:        d.OwnerID().String(),
 		KnowledgeBase: d.KnowledgeBaseID().String(),
 		SourceKind:    string(src.Kind),
 		SourceRefID:   src.RefID,
 		SourceTitle:   src.Title,
 		Title:         d.Title(),
+		Content:       d.Content(),
 		Status:        string(d.Status()),
 		FailureReason: d.FailureReason(),
 		CreatedAt:     d.CreatedAt(),
@@ -172,7 +179,7 @@ func documentFromRow(row *DocumentRow, chunks []*domain.Chunk) *domain.Document 
 		Title: row.SourceTitle,
 	}
 	return domain.RehydrateDocument(
-		domain.DocumentId(row.ID), domain.KnowledgeBaseId(row.KnowledgeBase), src, row.Title,
+		domain.DocumentId(row.ID), ddd.OwnerID(row.UserID), domain.KnowledgeBaseId(row.KnowledgeBase), src, row.Title, row.Content,
 		chunks, domain.DocumentStatus(row.Status), row.FailureReason, row.CreatedAt, row.UpdatedAt,
 	)
 }

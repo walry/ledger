@@ -13,6 +13,8 @@ services:
     volumes:
       - db_data:/var/lib/postgresql/data
       - ./deploy/postgres/init:/docker-entrypoint-initdb.d:ro
+    networks:
+      - ledger
     ports:
       # 仅绑定本机，便于本地连库调试；生产环境可删除。
       - "127.0.0.1:${POSTGRES_PORT:-5432}:5432"
@@ -27,6 +29,8 @@ services:
     build:
       context: .
       dockerfile: deploy/docker/api.Dockerfile
+      args:
+        - APK_MIRROR_ARG:${APK_MIRROR_ARG:-mirrors.tencent.com}
     image: ledger-api:latest
     restart: unless-stopped
     environment:
@@ -36,28 +40,29 @@ services:
       TZ: ${TZ:-Asia/Shanghai}
       AUTO_MIGRATE: ${AUTO_MIGRATE:-true}
       ANALYSIS_WORKERS: ${ANALYSIS_WORKERS:-2}
+      REPORT_WORKERS: ${REPORT_WORKERS:-2}
+      REPORT_JOB_MAX_ATTEMPTS: ${REPORT_JOB_MAX_ATTEMPTS:-3}
+      REPORT_JOB_LEASE_SECONDS: ${REPORT_JOB_LEASE_SECONDS:-1800}
+      AUTH_SECRET: ${AUTH_SECRET:-change-me-in-production}
+      AUTH_TOKEN_HOURS: ${AUTH_TOKEN_HOURS:-168}
 
-      OPENAI_API_KEY: ${OPENAI_API_KEY:-}
-      OPENAI_BASE_URL: ${OPENAI_BASE_URL:-https://api.openai.com/v1}
-      ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
-      ANTHROPIC_BASE_URL: ${ANTHROPIC_BASE_URL:-https://api.anthropic.com}
-
-      EMBEDDING_MODEL: ${EMBEDDING_MODEL:-}
-      EMBEDDING_DIMENSION: ${EMBEDDING_DIMENSION:-1536}
       VECTOR_DIMENSION: ${VECTOR_DIMENSION:-1536}
 
-      DEFAULT_MODEL: ${DEFAULT_MODEL:-}
-      DEFAULT_PROVIDER: ${DEFAULT_PROVIDER:-openai}
       DEFAULT_KB_ID: ${DEFAULT_KB_ID:-}
+      DEFAULT_KB_NAME: ${DEFAULT_KB_NAME:-财务报告知识库}
 
       WEB_SEARCH_ENDPOINT: ${WEB_SEARCH_ENDPOINT:-}
       WEB_SEARCH_API_KEY: ${WEB_SEARCH_API_KEY:-}
       SQL_DSN: ${SQL_DSN:-}
     volumes:
       - uploads:/data/uploads
+    networks:
+      - ledger
     depends_on:
       db:
+        # db 通过健康检查（含 initdb 脚本）后再启动 api；db 被重建时一并重启 api。
         condition: service_healthy
+        restart: true
 
   web:
     build:
@@ -67,10 +72,27 @@ services:
     restart: unless-stopped
     ports:
       - "${WEB_PORT:-80}:80"
+    networks:
+      - ledger
     depends_on:
       api:
         condition: service_healthy
+        restart: true
 
 volumes:
   db_data:
   uploads:
+
+# 自定义网络：服务间用服务名互访（api 连 db:5432），与宿主机默认 bridge 隔离。
+# 名称固定，避免 compose 项目名变化导致网络重建；可用 COMPOSE_NETWORK_NAME 覆盖。
+# 若要加入已存在的网络（如与其他 compose 项目互通），改为：
+#   external: true
+#   并删掉 driver。
+networks:
+  ledger:
+    name: ${COMPOSE_NETWORK_NAME:-ledger-net}
+    driver: bridge
+    # 需要固定网段时取消注释（注意不要与宿主机/VPN 网段冲突）：
+    # ipam:
+    #   config:
+    #     - subnet: ${COMPOSE_NETWORK_SUBNET:-172.28.0.0/16}

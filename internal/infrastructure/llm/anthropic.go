@@ -253,7 +253,7 @@ func (c *AnthropicClient) Invoke(ctx context.Context, req modelconfig.Request) (
 
 	out := modelconfig.Response{
 		FinishReason: parsed.StopReason,
-		Usage: modelconfig.Usage{
+		Usage: modelconfig.TokenUsage{
 			PromptTokens:     parsed.Usage.InputTokens,
 			CompletionTokens: parsed.Usage.OutputTokens,
 			TotalTokens:      parsed.Usage.InputTokens + parsed.Usage.OutputTokens,
@@ -355,7 +355,7 @@ func (c *AnthropicClient) Stream(ctx context.Context, req modelconfig.Request) (
 		if !acc.empty() && !emitToolCalls(ctx, ch, acc.result()) {
 			return
 		}
-		usage := &modelconfig.Usage{
+		usage := &modelconfig.TokenUsage{
 			PromptTokens:     promptTokens,
 			CompletionTokens: completionTokens,
 			TotalTokens:      promptTokens + completionTokens,

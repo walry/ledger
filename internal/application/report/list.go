@@ -24,20 +24,25 @@ func (uc *ListReportsUseCase) Execute(ctx context.Context, cmd ListReportsComman
 		status = reportdomain.Status(cmd.Status)
 	}
 	reports, total, err := uc.repo.List(ctx, reportdomain.ListQuery{
-		Status: status,
-		Offset: cmd.Offset,
-		Limit:  cmd.Limit,
+		Status:  status,
+		Keyword: cmd.Keyword,
+		Offset:  cmd.Offset,
+		Limit:   cmd.Limit,
 	})
 	if err != nil {
 		return ListReportsResult{}, fmt.Errorf("report: list reports: %w", err)
 	}
 	items := make([]ReportSummaryDTO, 0, len(reports))
 	for _, r := range reports {
+		company := r.Company()
 		items = append(items, ReportSummaryDTO{
 			ReportID:     r.ID().String(),
 			Name:         r.Name(),
 			Status:       r.Status().String(),
 			SectionCount: len(r.Sections()),
+			StockCode:    company.StockCode,
+			CompanyName:  company.CompanyName,
+			ReportPeriod: company.Period,
 		})
 	}
 	return ListReportsResult{Reports: items, Total: total}, nil

@@ -1,0 +1,80 @@
+# 行业分类字典种子数据（申万一级，2021 版 31 个）
+#
+# 唯一真源是申万行业分类，本文件只是它的快照。
+# 加载方式：internal/infrastructure/persistence/investor.SeedIndustries（按 code upsert）
+#
+# 字段约定
+#   standard  必填。分类标准标识，内置数据固定为 sw
+#   level     必填。1 = 一级行业
+#   industries.code  必填。{标准}.{6 位数字}，即申万行业指数代码
+#   industries.name  必填。行业中文名
+#
+# sort_order 由文件顺序推导（步长 10），不在这里重复维护。
+# 换分类标准时不要改这个文件，而是新增一份 csrc/custom 的种子：
+# standard 列已经预留，表结构不需要动。
+standard: sw
+level: 1
+
+industries:
+  - code: SW.801010
+    name: 农林牧渔
+  - code: SW.801030
+    name: 基础化工
+  - code: SW.801040
+    name: 钢铁
+  - code: SW.801050
+    name: 有色金属
+  - code: SW.801080
+    name: 电子
+  - code: SW.801110
+    name: 家用电器
+  - code: SW.801120
+    name: 食品饮料
+  - code: SW.801130
+    name: 纺织服饰
+  - code: SW.801140
+    name: 轻工制造
+  - code: SW.801150
+    name: 医药生物
+  - code: SW.801160
+    name: 公用事业
+  - code: SW.801170
+    name: 交通运输
+  - code: SW.801180
+    name: 房地产
+  - code: SW.801200
+    name: 商贸零售
+  - code: SW.801210
+    name: 社会服务
+  - code: SW.801230
+    name: 综合
+  - code: SW.801710
+    name: 建筑材料
+  - code: SW.801720
+    name: 建筑装饰
+  - code: SW.801730
+    name: 电力设备
+  - code: SW.801740
+    name: 国防军工
+  - code: SW.801750
+    name: 计算机
+  - code: SW.801760
+    name: 传媒
+  - code: SW.801770
+    name: 通信
+  - code: SW.801780
+    name: 银行
+  - code: SW.801790
+    name: 非银金融
+  - code: SW.801880
+    name: 汽车
+  - code: SW.801890
+    name: 机械设备
+  - code: SW.801950
+    name: 煤炭
+  - code: SW.801960
+    name: 石油石化
+  - code: SW.801970
+    name: 环保
+  - code: SW.801980
+    name: 美容护理

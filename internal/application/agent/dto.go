@@ -106,6 +106,46 @@ type AgentSummaryDTO struct {
 	ModelConfigID string
 	Model         string
 	Provider      string
+	// IsSystem 表示系统内置智能体（只读，模型跟随当前激活配置）
+	IsSystem bool
+}
+
+// UpdateSystemPromptCommand 是编辑系统提示词的输入。
+type UpdateSystemPromptCommand struct {
+	AgentID      string
+	SystemPrompt string
+}
+
+// UpdateSystemPromptResult 是编辑系统提示词的输出。
+type UpdateSystemPromptResult struct {
+	AgentID string
+}
+
+// RemoveSkillCommand 是解绑技能的输入。
+type RemoveSkillCommand struct {
+	AgentID string
+	SkillID string
+}
+
+// RemoveSkillResult 是解绑技能的输出。
+type RemoveSkillResult struct {
+	AgentID string
+}
+
+// UnbindToolCommand 是解绑工具的输入。
+type UnbindToolCommand struct {
+	AgentID string
+	ToolID  string
+}
+
+// UnbindToolResult 是解绑工具的输出。
+type UnbindToolResult struct {
+	AgentID string
+}
+
+// DeleteAgentCommand 是删除智能体的输入。
+type DeleteAgentCommand struct {
+	AgentID string
 }
 
 // GetAgentCommand 是查询单个智能体的输入。
@@ -133,6 +173,8 @@ type AgentDetailDTO struct {
 	PublishedAt      *time.Time
 	Skills           []SkillBindingDTO
 	Tools            []ToolBindingDTO
+	// IsSystem 表示系统内置智能体（只读，模型跟随当前激活配置）
+	IsSystem bool
 }
 
 // SkillBindingDTO 是技能绑定 DTO。

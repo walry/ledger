@@ -52,8 +52,8 @@ type Request struct {
 	Stream   bool
 }
 
-// Usage 是 token 使用统计。
-type Usage struct {
+// TokenUsage 是 token 使用统计。
+type TokenUsage struct {
 	PromptTokens     int
 	CompletionTokens int
 	TotalTokens      int
@@ -64,7 +64,7 @@ type Response struct {
 	Content      string
 	ToolCalls    []ToolCall
 	FinishReason string
-	Usage        Usage
+	Usage        TokenUsage
 }
 
 // Chunk 是流式响应的增量。
@@ -72,7 +72,7 @@ type Chunk struct {
 	Delta         string
 	ToolCallDelta *ToolCall
 	Done          bool
-	Usage         *Usage
+	Usage         *TokenUsage
 	Err           error
 }
 

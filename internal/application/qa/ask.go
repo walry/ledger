@@ -6,6 +6,7 @@ import (
 
 	conversationdomain "github.com/walry/ledger/internal/domain/conversation"
 	knowledgedomain "github.com/walry/ledger/internal/domain/knowledge"
+	knowledgesvc "github.com/walry/ledger/internal/domain/knowledge/service"
 	runtimedomain "github.com/walry/ledger/internal/domain/runtime"
 )
 
@@ -31,10 +32,27 @@ func (uc *AskUseCase) Execute(ctx context.Context, cmd AskCommand) (AskResult, e
 		return AskResult{}, fmt.Errorf("qa: ask: %w", err)
 	}
 	return AskResult{
-		Answer: res.Answer,
-		TurnID: res.TurnID.String(),
-		Tips:   []string{},
+		Answer:  res.Answer,
+		TurnID:  res.TurnID.String(),
+		Tips:    []string{},
+		Sources: toSources(res.Retrieved),
 	}, nil
+}
+
+// toSources 把检索片段转为 DTO。
+func toSources(chunks []knowledgesvc.RetrievedChunk) []Source {
+	out := make([]Source, 0, len(chunks))
+	for i, c := range chunks {
+		out = append(out, Source{
+			Index:      i + 1,
+			KBID:       c.KnowledgeBaseID.String(),
+			DocumentID: c.DocumentID.String(),
+			Content:    c.Content,
+			Score:      c.Score,
+			Metadata:   c.Metadata,
+		})
+	}
+	return out
 }
 
 // toKnowledgeBaseIDs 将字符串 ID 转换为领域标识。
